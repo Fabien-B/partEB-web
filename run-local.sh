@@ -1,14 +1,17 @@
 #!/bin/sh
 # Start the authoring tool on this computer: ./run-local.sh [library folder] [port]
+# The library folder is the argument, else $LIBRARY_ROOT in config.php (see config.example.php).
 # Then open http://localhost:8000 in Chrome or Firefox. Ctrl+C to stop.
 # To reach it from a phone on the same Wi-Fi: HOST=0.0.0.0 ./run-local.sh
 #   Set passwords first (config.php, see config.example.php), or anyone on the network can edit.
 DIR="$(cd "$(dirname "$0")" && pwd)"
-export LIBRARY_ROOT="${1:-/path/to/library}"
+[ -n "$1" ] && export LIBRARY_ROOT="$1"   # else api.php reads $LIBRARY_ROOT from config.php
 PORT="${2:-8000}"
 HOST="${HOST:-127.0.0.1}"
 command -v php >/dev/null || { echo "PHP is needed: sudo apt install php-cli"; exit 1; }
-echo "Library: $LIBRARY_ROOT"
+if [ -n "$LIBRARY_ROOT" ]; then echo "Library: $LIBRARY_ROOT"
+elif grep -Eqs "^\s*\\\$LIBRARY_ROOT\s*=" "$DIR/config.php"; then echo "Library: from config.php"
+else echo "No library folder: ./run-local.sh /path/to/library, or set \$LIBRARY_ROOT in config.php"; exit 1; fi
 echo "Open http://localhost:$PORT (authoring)  ·  http://localhost:$PORT/app/ (player)"
 if [ "$HOST" != "127.0.0.1" ]; then
   for ip in $(hostname -I 2>/dev/null); do echo "  or http://$ip:$PORT (other devices on the network)"; done

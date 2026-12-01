@@ -6,7 +6,7 @@ The only database is `manifest.json` at the root of that folder.
 ## Run it on the laptop
 
 ```bash
-./run-local.sh /path/to/library
+./run-local.sh /path/to/library   # or set $LIBRARY_ROOT in config.php
 ```
 
 Then open <http://localhost:8000>. Needs PHP 8 (`sudo apt install php-cli`), nothing else: no database, no build step, no internet.
