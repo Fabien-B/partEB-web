@@ -109,24 +109,39 @@ export function guessPart(path, m) {
   return { instrument, voice: voice || (instrument ? '1' : ''), version };
 }
 
-/** Guess carnet, number and title from a song folder name like "Jaune 1 _ I Will Follow Him". */
+/**
+ * A folder holding the PDFs of several songs side by side (a "flat" carnet folder), rather than one song's PDFs:
+ * a known carnet folder, or a folder right under the library root.
+ */
+export function isCarnetFolder(dir, m) {
+  return !dir.includes('/') || m.carnets.some(c => c.folder && norm(c.folder) === norm(dir));
+}
+
+/**
+ * Guess carnet, number and title from a song folder like "carnets/Jaune/Jaune 1 _ I Will Follow Him".
+ * The carnet is the closest enclosing folder that matches a known carnet, else the song folder's parent.
+ */
 export function guessSong(folderPath, m) {
-  const parts = folderPath.split('/').filter(Boolean);
-  const top = parts[0] || '';
-  const name = parts.length > 1 ? parts[parts.length - 1] : '';
-  const carnet = findCarnetForFolder(top, m);
+  const flat = isCarnetFolder(folderPath, m);
+  const name = flat ? '' : basename(folderPath);
+  let parent = flat ? folderPath : dirname(folderPath);
+  let carnet = null;
+  for (let d = parent; d && !carnet; d = dirname(d)) carnet = findCarnetForFolder(d, m);
+  const top = carnet?.folder || parent;
   let no = null, title = name ? humanize(name) : '';
   const mm = name.match(/^\s*([A-Za-zÀ-ÿ]+)\s+(\d+)\s*[_\-–:.]+\s*(.+?)\s*$/) || name.match(/^\s*(\d+)\s*[_\-–:.]+\s*(.+?)\s*$/);
   if (mm) {
     if (mm.length === 4) { no = parseInt(mm[2], 10); title = mm[3].replace(/_/g, ' ').trim(); }
     else { no = parseInt(mm[1], 10); title = mm[2].replace(/_/g, ' ').trim(); }
   }
-  return { carnet: carnet ? carnet.id : (top ? slug(top) : null), carnetName: carnet ? carnet.name : humanize(top), carnetFolder: top, no, title };
+  return { carnet: carnet ? carnet.id : (top ? slug(basename(top)) : null), carnetName: carnet ? carnet.name : humanize(basename(top)), carnetFolder: top, no, title };
 }
 
+/** The carnet stored in this folder: same folder path, else same name as the folder's last part. */
 export function findCarnetForFolder(folder, m) {
-  const f = norm(folder);
-  return m.carnets.find(c => norm(c.folder) === f) || m.carnets.find(c => norm(c.name) === f || norm(c.id) === f) || null;
+  const f = norm(folder), last = norm(basename(folder));
+  return m.carnets.find(c => c.folder && norm(c.folder) === f)
+    || m.carnets.find(c => norm(c.name) === last || norm(c.id) === last || (c.folder && norm(basename(c.folder)) === last)) || null;
 }
 
 /** For files lying directly in a carnet folder: guess a song title from the file name minus the instrument. */
@@ -308,11 +323,11 @@ export async function scan(m, review, files, hashFn, log = () => {}) {
 
   // New files: group by folder into proposed songs, or extra parts for a song that already uses the folder.
   const folderToSong = new Map();
-  for (const s of m.songs) { const d = songFolder(s); if (d && d.includes('/')) folderToSong.set(d, s); }
+  for (const s of m.songs) { const d = songFolder(s); if (d && !isCarnetFolder(d, m)) folderToSong.set(d, s); }
   const groups = new Map();
   for (const f of newFiles) {
     const d = dirname(f.path);
-    const key = d.includes('/') ? d : `${d}#${norm(titleFromFileName(f.path))}`;   // flat carnet folder: group by title
+    const key = isCarnetFolder(d, m) ? `${d}#${norm(titleFromFileName(f.path))}` : d;   // flat carnet folder: group by title
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(f);
   }
@@ -324,7 +339,7 @@ export async function scan(m, review, files, hashFn, log = () => {}) {
       items.push({ id: rid(), type: 'add_parts', song_id: song.id, folder, parts });
     } else {
       const g = guessSong(folder, m);
-      if (!folder.includes('/')) g.title = titleFromFileName(group[0].path);
+      if (isCarnetFolder(folder, m)) g.title = titleFromFileName(group[0].path);
       items.push({ id: rid(), type: 'new_song', folder, title: g.title, carnet: g.carnet, carnetName: g.carnetName,
         carnetFolder: g.carnetFolder, no: g.no, in_carnets: true, parts });
     }
