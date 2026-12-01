@@ -31,6 +31,18 @@ The server enforces it (a read-only login cannot save or scan), the login lasts 
 
 To try from a phone on the same Wi-Fi: `HOST=0.0.0.0 ./run-local.sh`.
 
+## Player (app/, prototype)
+
+`app/` is the musicians' app from the functional spec, as a web app (PWA) without the LAN sessions: open
+<http://localhost:8000/app/>, enter the read (or edit) password, pick your instrument, browse by carnet or set list,
+open a song. The part is chosen as in the spec (last part played, else preferred voice, else 1st voice; colour falls
+back to B&W; asks when there is no part for your instrument). Viewer: pdf.js, tap left/right or arrow/page keys
+(pedals) to turn pages, rotation, zoom (buttons, pinch, Ctrl+wheel), part switcher, screen kept on.
+Per-song memory (part, rotation, zoom) stays on the device and is reset when that PDF changes.
+"Enregistrer pour hors-ligne" stores a carnet's or set list's parts for your instrument; the app then opens without
+the server, with the other parts greyed out. pdf.js 4.10 is in `app/vendor/` (no CDN, works offline).
+Service workers need HTTPS or localhost: on the LAN over plain http the player works, but not offline.
+
 ## What is in the library folder
 
 | File | Role |

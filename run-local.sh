@@ -9,7 +9,7 @@ PORT="${2:-8000}"
 HOST="${HOST:-127.0.0.1}"
 command -v php >/dev/null || { echo "PHP is needed: sudo apt install php-cli"; exit 1; }
 echo "Library: $LIBRARY_ROOT"
-echo "Open http://localhost:$PORT"
+echo "Open http://localhost:$PORT (authoring)  ·  http://localhost:$PORT/app/ (player)"
 if [ "$HOST" != "127.0.0.1" ]; then
   for ip in $(hostname -I 2>/dev/null); do echo "  or http://$ip:$PORT (other devices on the network)"; done
   if [ -z "$PARTEB_READ_PASSWORD$PARTEB_EDIT_PASSWORD" ] && ! grep -Eqs "^\s*\\\$(READ|EDIT)_PASSWORD\s*=\s*'[^']+'" "$DIR/config.php"; then
