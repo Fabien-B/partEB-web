@@ -7,6 +7,7 @@
 #
 # Sends the last commit (not uncommitted edits), only the app files. Files deleted from the app are
 # deleted on the server too; config.php and anything else on the server is never touched.
+# Permissions are reset on every deploy (folders 755, files 644) so Apache can always read the app.
 # First time only: create config.php on the server (see config.example.php and README).
 set -e
 cd "$(dirname "$0")"
@@ -24,7 +25,7 @@ trap 'rm -rf "$TMP"' EXIT
 git archive HEAD index.html style.css api.php .htaccess js app | tar -x -C "$TMP"
 
 echo "Deploying $(git log -1 --format='%h %s') to $DEST ${DRY:+(dry run)}"
-rsync -rlz --checksum --delete --itemize-changes $DRY --chmod=D755,F644 \
+rsync -rlpz --checksum --delete --itemize-changes $DRY --chmod=D755,F644 \
   --include='/index.html' --include='/style.css' --include='/api.php' --include='/.htaccess' \
   --include='/js/***' --include='/app/***' --exclude='*' \
   "$TMP/" "$DEST/"
