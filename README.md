@@ -27,7 +27,7 @@ $EDIT_PASSWORD = '...';   // everything
 `php -r 'echo password_hash("secret", PASSWORD_DEFAULT), "\n";'`.
 With no password set, anyone who reaches the server can edit: fine on `localhost`, not on a network.
 The server enforces it (a read-only login cannot save or scan), the login lasts 30 days, and changing a password logs everyone out.
-`router.php` (php -S) and `.htaccess` (Apache) serve only the app files, never the other files of this folder.
+Locally, `router.php` (php -S) serves only the app files, never the other files of this folder. On Apache, `deploy.sh` sends only the app files and `.htaccess` blocks `config.php`.
 
 To try from a phone on the same Wi-Fi: `HOST=0.0.0.0 ./run-local.sh`.
 
@@ -42,6 +42,11 @@ Per-song memory (part, rotation, zoom) stays on the device and is reset when tha
 "Enregistrer pour hors-ligne" stores a carnet's or set list's parts for your instrument; the app then opens without
 the server, with the other parts greyed out. pdf.js 4.10 is in `app/vendor/` (no CDN, works offline).
 Service workers need HTTPS or localhost: on the LAN over plain http the player works, but not offline.
+
+## Deploy to the server
+
+`./deploy.sh user@server:/var/www/parteb` (the target is remembered: next time just `./deploy.sh`; `./deploy.sh -n` for a dry run).
+It sends the last commit's app files with rsync over SSH and never touches `config.php` on the server: create that one by hand the first time.
 
 ## What is in the library folder
 
@@ -71,4 +76,4 @@ Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in o
 
 ## Later, on Apache
 
-Copy this folder into the web root, create `config.php` from `config.example.php` pointing at the Nextcloud folder, and protect the folder with Basic auth (`.htaccess` with `AuthType Basic` + `Require valid-user`). After the tool writes files, run `occ files:scan` (cron) so Nextcloud sees them.
+Deploy with `deploy.sh` (see above), create `config.php` from `config.example.php` pointing at the Nextcloud folder, with both passwords. After the tool writes files, run `occ files:scan` (cron) so Nextcloud sees them.

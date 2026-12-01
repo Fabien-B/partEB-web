@@ -1,6 +1,6 @@
 <?php
 // Router for `php -S` (see run-local.sh): serve only the apps themselves, never the other files of this
-// folder (V1 project, README, config...). On Apache, .htaccess does the same.
+// folder (V1 project, README, config...). On Apache, deploy.sh only sends the app files.
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 
 if ($path === '/app') { header('Location: /app/'); exit; }

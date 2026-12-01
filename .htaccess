@@ -1,8 +1,7 @@
-# Apache: only the app files are public (same rule as router.php for php -S).
-Require all denied
-<FilesMatch "^(index\.html|style\.css|api\.php|[a-z0-9_-]+\.js|icon\.svg|manifest\.webmanifest|pdf(\.worker)?\.min\.mjs|[A-Za-z0-9_-]+\.(pfb|ttf))?$">
-  Require all granted
-</FilesMatch>
+# Apache. deploy.sh only puts the app files here; the one private file is config.php (passwords, library path).
+<Files "config.php">
+  Require all denied
+</Files>
 DirectoryIndex index.html
 AddType text/javascript .mjs
 AddType application/manifest+json .webmanifest
