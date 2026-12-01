@@ -61,7 +61,7 @@ Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in o
 
 ## Features (POC)
 
-- **Songs**: title, id, carnet and number, "in carnets" flag. Parts table (instrument, voice, version) with PDF preview, missing PDFs flagged, instruments with no part listed. Add unclassified PDFs from the song folder or from anywhere.
+- **Songs**: title, id, carnet and number, "in carnets" flag. Parts table (instrument, voice, version) with PDF preview, missing PDFs flagged, instruments with no part listed. ⧉ reuses a part's PDF for another instrument (e.g. tenor sax and euphonium play the same sheet). Add unclassified PDFs from the song folder or from anywhere.
 - **Carnet numbers are never given twice**: deleting a song retires its number in its carnet; a song dropped from the carnets keeps its number (untick "in carnets").
 - **Scan folder** (only on request): lists new PDFs grouped into proposed songs (title, carnet and number from the folder name, instrument / voice / colour version from the file name), new PDFs in the folder of a known song, PDFs whose content changed, and disappeared PDFs. A disappeared PDF is matched to a new file (same checksum, then similar name or folder) and proposed as a move. Nothing enters the manifest until accepted.
 - **Carnets & lists**: carnet order and folder, retired numbers, instruments (order, rename everywhere), versions (open list: B&W, Colour, …), optional published set lists, library version.

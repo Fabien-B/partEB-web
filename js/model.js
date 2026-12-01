@@ -401,6 +401,7 @@ export function buildExport(m, opts) {
   const used = new Set();
   const files = [];
   const songs = [];
+  const packedAs = new Map();   // library path -> pdf name in the ZIP: a PDF shared by several parts is packed once
   const songWanted = s =>
     (!opts.carnets || opts.carnets.has(s.carnet || '')) && (s.in_carnets || opts.notInCarnets);
   const partWanted = p =>
@@ -412,8 +413,11 @@ export function buildExport(m, opts) {
     for (const p of sortParts(m, s.parts)) {
       const packed = sw && partWanted(p);
       if (!packed && !opts.fullCatalogue) continue;
-      const pdf = archiveName(s, p, used);
-      if (packed) files.push({ pdf, path: p.path });
+      let pdf = packed && packedAs.get(p.path);
+      if (!pdf) {
+        pdf = archiveName(s, p, used);
+        if (packed) { packedAs.set(p.path, pdf); files.push({ pdf, path: p.path }); }
+      }
       parts.push({ instrument: p.instrument, voice: p.voice || null, version: p.version, pdf, sha256: p.sha256 || null, size: p.size ?? null });
     }
     if (!parts.length && !opts.fullCatalogue) continue;

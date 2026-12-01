@@ -416,7 +416,8 @@ function songEditor(s) {
       <td ${cc('voice')}><input class="voice" data-part="${i}" data-field="voice" value="${esc(p.voice)}"></td>
       <td ${cc('version')}><select data-part="${i}" data-field="version">${versionOptions(p.version)}</select></td>
       <td class="file" title="${esc(p.path)}">${fileNote}${ok ? '' : '<span class="tag bad">manquant</span> '}${esc(M.basename(p.path))}</td>
-      <td><button class="link danger" data-act="remove-part" data-i="${i}" title="Retirer cette partie (le PDF reste sur le disque)">✕</button></td></tr>`;
+      <td class="nowrap"><button class="link" data-act="dup-part" data-i="${i}" title="Utiliser ce PDF pour un autre instrument (ex. saxophone ténor et euphonium)">⧉</button>
+        <button class="link danger" data-act="remove-part" data-i="${i}" title="Retirer cette partie (le PDF reste sur le disque)">✕</button></td></tr>`;
   }).join('')}
   ${D.removed.map(({ bp, j }) => `<tr class="row-del clickable" data-preview="${esc(bp.path)}" title="Retirée : disparaîtra à l’enregistrement">
       <td>${esc(bp.instrument)}</td><td>${esc(bp.voice)}</td><td>${esc(verName(bp.version))}</td>
@@ -615,14 +616,13 @@ function acceptItem(it) {
   const s = it.song_id ? song(it.song_id) : null;
   switch (it.type) {
     case 'relink': {
-      const p = s?.parts.find(p => p.path === it.from);
-      if (!p) return 'partie introuvable';
-      Object.assign(p, { path: it.to, sha256: it.sha256, size: it.size, mtime: it.mtime });
+      const ps = s?.parts.filter(p => p.path === it.from) || [];   // several parts can share one PDF
+      if (!ps.length) return 'partie introuvable';
+      for (const p of ps) Object.assign(p, { path: it.to, sha256: it.sha256, size: it.size, mtime: it.mtime });
       return null;
     }
     case 'changed': {
-      const p = s?.parts.find(p => p.path === it.path);
-      if (p) Object.assign(p, { sha256: it.sha256, size: it.size, mtime: it.mtime });
+      for (const p of s?.parts.filter(p => p.path === it.path) || []) Object.assign(p, { sha256: it.sha256, size: it.size, mtime: it.mtime });
       return null;
     }
     case 'missing':
@@ -837,6 +837,11 @@ document.addEventListener('click', async e => {
     }
     case 'take-free': s.no = M.nextFreeNumber(S.m, s.carnet); touch(); break;
     case 'remove-part': s.parts.splice(Number(t.dataset.i), 1); touch(); return renderEditor();
+    case 'dup-part': {   // same PDF, another instrument: the instrument is left empty so it must be chosen
+      const p = s.parts[Number(t.dataset.i)];
+      s.parts.push({ ...p, instrument: '' });
+      touch(); return renderEditor();
+    }
     case 'add-file': addFileToSong(s, t.dataset.path); return;
     case 'save': return save();
     case 'back-list': S.songId = null; break;
@@ -844,7 +849,7 @@ document.addEventListener('click', async e => {
     case 'restore-part': {
       const bp = S.origin.get(s)?.parts[Number(t.dataset.b)];
       if (!bp) return;
-      if (S.m.songs.some(x => x.parts.some(p => p.path === bp.path))) return toast('Ce PDF est déjà utilisé par une autre partie');
+      if (S.m.songs.some(x => x !== s && x.parts.some(p => p.path === bp.path))) return toast('Ce PDF est déjà utilisé par un autre morceau');
       const p = structuredClone(bp);
       S.origin.set(p, bp);
       s.parts.push(p);
