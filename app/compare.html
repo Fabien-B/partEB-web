@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>partEB · Quelle version ?</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+  body { height: auto; min-height: 100%; }
+  .cmp-bar { position: sticky; top: 0; z-index: 1; flex-wrap: wrap; }
+  .cmp-bar h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .cmp-bar button { background: transparent; border-color: #fff5; color: var(--bar-text); min-width: 40px; justify-content: center; }
+  .cmp-bar button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cmp { display: grid; gap: 16px; padding: 12px; }
+  .cmp.side { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .cmp:not(.side) .col:not(.on) { display: none; }
+  .col h2 { margin: 0 0 8px; font-size: 28px; text-align: center; }
+  .col canvas { display: block; width: 100%; height: auto; background: #fff; margin-bottom: 12px; box-shadow: 0 1px 4px #0003; }
+</style>
+</head>
+<body>
+<div id="app"><div class="center"><p class="muted">Chargement…</p></div></div>
+<script type="module" src="compare.js"></script>
+</body>
+</html>

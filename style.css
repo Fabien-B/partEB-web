@@ -199,3 +199,4 @@ body.login header > :not(strong), body.login nav, body.login #preview, body.logi
 body.readonly #btn-scan, body.readonly #btn-save, body.readonly nav [data-tab="review"], body.readonly nav [data-tab="library"],
 body.readonly [data-act="new-song"], body.readonly .songlist .mark { display: none; }
 td.nowrap { white-space: nowrap; }
+.preview-head a, .preview-head button { white-space: nowrap; }

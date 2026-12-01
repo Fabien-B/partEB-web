@@ -43,6 +43,13 @@ Per-song memory (part, rotation, zoom) stays on the device and is reset when tha
 the server, with the other parts greyed out. pdf.js 4.10 is in `app/vendor/` (no CDN, works offline).
 Service workers need HTTPS or localhost: on the LAN over plain http the player works, but not offline.
 
+## "Which version?" page
+
+When you don't know which PDF is right for a part, send musicians a link to `app/compare.html?A=path/one.pdf&B=path/two.pdf`
+(optional `&q=` replaces the question at the top). It shows the PDFs labelled A, B… side by side (wide screens) or one at
+a time (buttons, or keys A/B and ←/→), after the usual password. To build the link in the editor: preview a PDF,
+**＋ comparer**, repeat, then open **Comparer A B ↗** and copy its address. The letters follow the link, so the same link always means the same files.
+
 ## Deploy to the server
 
 `./deploy.sh user@server:/var/www/parteb` (the target is remembered: next time just `./deploy.sh`; `./deploy.sh -n` for a dry run).

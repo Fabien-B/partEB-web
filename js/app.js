@@ -25,6 +25,7 @@ const S = {
   base: null,                    // copy of the manifest as last loaded/saved, to show what changed
   origin: new WeakMap(),         // current song/part object -> its copy in S.base
   browse: { open: false, q: '', dirs: new Set() },
+  compare: [],                   // PDFs picked for a "which version?" page (app/compare.html), labelled A, B…
 };
 
 const $ = sel => document.querySelector(sel);
@@ -304,6 +305,26 @@ function renderCard(it) {
   keepFocus(() => { el.innerHTML = reviewCard(it); });
 }
 
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/** "＋ comparer" on the previewed PDF, and the link to the comparison page once something is picked. */
+function updateCompare() {
+  const i = S.compare.indexOf(S.previewPath);
+  const b = $('#preview-cmp');
+  b.hidden = !S.fileMap.has(S.previewPath) || (i < 0 && S.compare.length >= LETTERS.length);
+  b.textContent = i < 0 ? '＋ comparer' : `✓ ${LETTERS[i]} (retirer)`;
+  const a = $('#cmp-link');
+  a.hidden = $('#cmp-clear').hidden = !S.compare.length;
+  a.textContent = `Comparer ${[...S.compare.keys()].map(k => LETTERS[k]).join(' ')} ↗`;
+  a.href = 'app/compare.html?' + new URLSearchParams(S.compare.map((p, k) => [LETTERS[k], p]));
+}
+$('#preview-cmp').onclick = () => {
+  const i = S.compare.indexOf(S.previewPath);
+  i < 0 ? S.compare.push(S.previewPath) : S.compare.splice(i, 1);
+  updateCompare();
+};
+$('#cmp-clear').onclick = () => { S.compare = []; updateCompare(); };
+
 function preview(path) {
   S.previewPath = path;
   const exists = S.fileMap.has(path);
@@ -311,6 +332,7 @@ function preview(path) {
   $('#preview-name').title = path;
   const a = $('#preview-open');
   a.hidden = !exists; a.href = storage.pdfUrl(path);
+  updateCompare();
   $('#preview-frame').src = exists ? storage.pdfUrl(path) + '#view=FitH' : 'about:blank';
   document.body.classList.add('has-preview');   // small screens: shows the preview as a bottom sheet
   document.querySelectorAll('[data-preview]').forEach(el => el.classList.toggle('sel', el.dataset.preview === path));
