@@ -5,3 +5,9 @@
 DirectoryIndex index.html
 AddType text/javascript .mjs
 AddType application/manifest+json .webmanifest
+# Browsers must check for a newer file on every load (a cheap 304 when unchanged), so a deploy shows up on reload.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|css|js|mjs|svg|webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
