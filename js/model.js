@@ -1,0 +1,414 @@
+// Library model: manifest helpers, filename guessing, scan, V1 import, export.
+// The manifest JSON in the library folder is the only database.
+
+export const FORMAT = 2;
+
+export function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function emptyManifest() {
+  return {
+    format: FORMAT,
+    version: 0,
+    date: today(),
+    carnets: [],
+    instruments: [],
+    versions: [
+      { id: 'bw', name: 'Noir & blanc' },
+      { id: 'colour', name: 'Couleur' },
+    ],
+    setlists: [],
+    songs: [],
+  };
+}
+
+/** Fill missing keys so older or hand-edited files still load. */
+export function normalizeManifest(m) {
+  const base = emptyManifest();
+  m = { ...base, ...m };
+  for (const k of ['carnets', 'instruments', 'versions', 'setlists', 'songs']) if (!Array.isArray(m[k])) m[k] = base[k];
+  for (const c of m.carnets) { c.retired = c.retired || []; c.folder = c.folder || ''; }
+  for (const s of m.songs) {
+    s.parts = s.parts || [];
+    if (s.in_carnets === undefined) s.in_carnets = true;
+    if (s.carnet === undefined) s.carnet = null;
+    if (s.no === undefined) s.no = null;
+    for (const p of s.parts) { p.version = p.version || defaultVersion(m); p.voice = p.voice ?? ''; }
+  }
+  return m;
+}
+
+export const defaultVersion = m => (m.versions[0] && m.versions[0].id) || 'bw';
+
+// ---------- text helpers ----------
+
+export function norm(s) {
+  return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/&/g, ' and ').replace(/[^a-zA-Z0-9]+/g, ' ').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+export const slug = (s, fb = 'item') => norm(s).replace(/ /g, '_') || fb;
+
+export function humanize(s) {
+  return String(s).split(/[_\s-]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+}
+
+export const dirname = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+export const basename = p => p.slice(p.lastIndexOf('/') + 1);
+export const stem = p => basename(p).replace(/\.pdf$/i, '');
+
+export function uniqueId(base, taken) {
+  let id = base, n = 2;
+  while (taken.has(id)) id = `${base}_${n++}`;
+  return id;
+}
+
+// ---------- guessing (ported from V1 dbMaker) ----------
+
+const INSTRUMENT_ALIASES = [
+  ['clarinette basse', 'Clarinette basse'], ['clarinette', 'Clarinette'], ['clarinet', 'Clarinette'], ['cla', 'Clarinette'],
+  ['requinto', 'Requinto'],
+  ['flute', 'Flute'], ['piccolo', 'Flute'],
+  ['saxophone baryton', 'Saxophone baryton'], ['saxophone bar', 'Saxophone baryton'], ['sax baryton', 'Saxophone baryton'], ['sax bar', 'Saxophone baryton'],
+  ['saxophone soprano', 'Saxophone soprano'], ['sax soprano', 'Saxophone soprano'], ['soprano', 'Saxophone soprano'],
+  ['saxophone tenor', 'Saxophone tenor'], ['sax tenor', 'Saxophone tenor'], ['tenor', 'Saxophone tenor'],
+  ['saxophone alto', 'Saxophone alto'], ['sax alto', 'Saxophone alto'], ['saxo', 'Saxophone alto'], ['sax', 'Saxophone alto'], ['alto', 'Saxophone alto'],
+  ['trompette', 'Trompette'], ['trumpet', 'Trompette'], ['tp', 'Trompette'], ['bugle', 'Trompette'], ['cornet', 'Trompette'],
+  ['trombone', 'Trombone'], ['tb', 'Trombone'],
+  ['baryton', 'Euphonium'], ['bariton', 'Euphonium'], ['baritone', 'Euphonium'], ['euphonium', 'Euphonium'], ['bar', 'Euphonium'],
+  ['soubassophone', 'Souba'], ['sousaphone', 'Souba'], ['souba', 'Souba'], ['tuba', 'Souba'], ['basse', 'Souba'],
+  ['grosse caisse', 'Batterie'], ['caisse claire', 'Batterie'], ['percussions', 'Batterie'], ['percussion', 'Batterie'], ['percu', 'Batterie'], ['drums', 'Batterie'], ['drum', 'Batterie'], ['batterie', 'Batterie'],
+  ['hautbois', 'Hautbois'], ['guitare', 'Guitare'], ['voix', 'Voix'],
+  ['conducteur', 'Conducteur'], ['full score', 'Conducteur'], ['score', 'Conducteur'], ['partition complete', 'Conducteur'],
+];
+
+const COLOUR_WORDS = /\b(couleur|couleurs|color|colour|colors|colours|coul)\b/;
+
+/** Guess instrument, voice and version from a PDF file name. */
+export function guessPart(path, m) {
+  const text = norm(stem(path));
+  let best = '', instrument = '';
+  for (const [alias, canonical] of INSTRUMENT_ALIASES) {
+    const re = new RegExp(`(^| )${alias.replace(/ /g, ' ?')}( |$|\\d)`);
+    if (re.test(text) && alias.length > best.length) { best = alias; instrument = canonical; }
+  }
+  // Prefer a known instrument whose name appears literally (custom names added by the user).
+  for (const known of m.instruments) {
+    const k = norm(known);
+    if (k.length > best.length && new RegExp(`(^| )${k}( |$|\\d)`).test(text)) { best = k; instrument = known; }
+  }
+  let voice = '';
+  if (best) {
+    const after = text.slice(text.search(new RegExp(best.replace(/ /g, ' ?'))) + best.length);
+    const mm = after.match(/^ ?(\d{1,2})\b/) || after.match(/^ ?(i{1,3})\b/);
+    if (mm) voice = /^\d/.test(mm[1]) ? String(parseInt(mm[1], 10)) : String(mm[1].length);
+  }
+  if (!voice) { const t = text.match(/ (\d)$/); if (t) voice = t[1]; }
+  const version = COLOUR_WORDS.test(text) ? (m.versions.find(v => /col|coul/i.test(v.id))?.id || 'colour') : defaultVersion(m);
+  return { instrument, voice: voice || (instrument ? '1' : ''), version };
+}
+
+/** Guess carnet, number and title from a song folder name like "Jaune 1 _ I Will Follow Him". */
+export function guessSong(folderPath, m) {
+  const parts = folderPath.split('/').filter(Boolean);
+  const top = parts[0] || '';
+  const name = parts.length > 1 ? parts[parts.length - 1] : '';
+  const carnet = findCarnetForFolder(top, m);
+  let no = null, title = name ? humanize(name) : '';
+  const mm = name.match(/^\s*([A-Za-zÀ-ÿ]+)\s+(\d+)\s*[_\-–:.]+\s*(.+?)\s*$/) || name.match(/^\s*(\d+)\s*[_\-–:.]+\s*(.+?)\s*$/);
+  if (mm) {
+    if (mm.length === 4) { no = parseInt(mm[2], 10); title = mm[3].replace(/_/g, ' ').trim(); }
+    else { no = parseInt(mm[1], 10); title = mm[2].replace(/_/g, ' ').trim(); }
+  }
+  return { carnet: carnet ? carnet.id : (top ? slug(top) : null), carnetName: carnet ? carnet.name : humanize(top), carnetFolder: top, no, title };
+}
+
+export function findCarnetForFolder(folder, m) {
+  const f = norm(folder);
+  return m.carnets.find(c => norm(c.folder) === f) || m.carnets.find(c => norm(c.name) === f || norm(c.id) === f) || null;
+}
+
+/** For files lying directly in a carnet folder: guess a song title from the file name minus the instrument. */
+function titleFromFileName(path) {
+  let t = norm(stem(path));
+  let cut = t.length;
+  for (const [alias] of INSTRUMENT_ALIASES) {
+    const i = t.search(new RegExp(`(^| )${alias.replace(/ /g, ' ?')}( |$|\\d)`));
+    if (i > 0 && i < cut) cut = i;
+  }
+  t = t.slice(0, cut).replace(/ (\d+|i{1,3})$/, '').trim();
+  return humanize(t || stem(path));
+}
+
+// ---------- queries ----------
+
+export function songFolder(song) {
+  const dirs = new Map();
+  for (const p of song.parts) { const d = dirname(p.path); dirs.set(d, (dirs.get(d) || 0) + 1); }
+  return [...dirs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+export function usedNumbers(m, carnetId, exceptSongId = null) {
+  const used = new Map();
+  for (const s of m.songs) if (s.carnet === carnetId && s.no != null && s.id !== exceptSongId) used.set(s.no, s);
+  return used;
+}
+
+export function nextFreeNumber(m, carnetId) {
+  const c = m.carnets.find(x => x.id === carnetId);
+  const all = [...usedNumbers(m, carnetId).keys(), ...(c ? c.retired : [])];
+  return all.length ? Math.max(...all) + 1 : 1;
+}
+
+/** Problems that block saving or exporting, as human-readable strings. */
+export function validate(m) {
+  const errors = [];
+  const ids = new Set();
+  const carnetIds = new Set(m.carnets.map(c => c.id));
+  for (const s of m.songs) {
+    if (!s.id) errors.push(`Un morceau n’a pas d’identifiant (« ${s.title} »)`);
+    if (ids.has(s.id)) errors.push(`Identifiant de morceau en double : ${s.id}`);
+    ids.add(s.id);
+    if (!s.title) errors.push(`Le morceau ${s.id} n’a pas de titre`);
+    if (s.carnet && !carnetIds.has(s.carnet)) errors.push(`${s.title} : carnet inconnu ${s.carnet}`);
+    const seen = new Set();
+    for (const p of s.parts) {
+      if (!p.instrument) errors.push(`${s.title} : une partie n’a pas d’instrument (${p.path})`);
+      const key = `${p.instrument}|${p.voice}|${p.version}`;
+      if (seen.has(key)) errors.push(`${s.title} : deux parties pour ${p.instrument} ${p.voice || ''} (${p.version})`);
+      seen.add(key);
+    }
+  }
+  for (const c of m.carnets) {
+    const byNo = new Map();
+    for (const s of m.songs.filter(s => s.carnet === c.id && s.no != null)) {
+      if (byNo.has(s.no)) errors.push(`Carnet ${c.name} : numéro ${s.no} pris par « ${byNo.get(s.no).title} » et « ${s.title} »`);
+      byNo.set(s.no, s);
+      if (c.retired.includes(s.no)) errors.push(`Carnet ${c.name} : le numéro ${s.no} est retiré et ne peut pas être donné à « ${s.title} »`);
+    }
+  }
+  return errors;
+}
+
+export function missingInstruments(m, song) {
+  const have = new Set(song.parts.map(p => p.instrument));
+  return m.instruments.filter(i => !have.has(i) && i !== 'Conducteur');
+}
+
+export function sortSongs(m, songs) {
+  const order = new Map(m.carnets.map((c, i) => [c.id, i]));
+  return [...songs].sort((a, b) =>
+    (order.get(a.carnet) ?? 999) - (order.get(b.carnet) ?? 999) ||
+    (a.no ?? 1e9) - (b.no ?? 1e9) ||
+    a.title.localeCompare(b.title));
+}
+
+export function sortParts(m, parts) {
+  const io = new Map(m.instruments.map((x, i) => [x, i]));
+  const vo = new Map(m.versions.map((x, i) => [x.id, i]));
+  return [...parts].sort((a, b) =>
+    (io.get(a.instrument) ?? 999) - (io.get(b.instrument) ?? 999) ||
+    a.instrument.localeCompare(b.instrument) ||
+    String(a.voice).localeCompare(String(b.voice), undefined, { numeric: true }) ||
+    (vo.get(a.version) ?? 99) - (vo.get(b.version) ?? 99));
+}
+
+// ---------- scan ----------
+
+function similarity(a, b) {
+  const ta = new Set(norm(a).split(' ')), tb = new Set(norm(b).split(' '));
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  return inter / Math.max(1, new Set([...ta, ...tb]).size);
+}
+
+const rid = () => Math.random().toString(36).slice(2, 10);
+
+/**
+ * Compare the library folder with the manifest. Returns review items; never touches the manifest.
+ * hashFn(paths) -> {path: sha256}
+ */
+export async function scan(m, review, files, hashFn, log = () => {}) {
+  const fileMap = new Map(files.map(f => [f.path, f]));
+  const known = new Map();
+  for (const s of m.songs) for (const p of s.parts) known.set(p.path, { song: s, part: p });
+  const ignored = new Set(review.ignored || []);
+  // Keep pending proposals the user has not handled yet, drop the ones that no longer apply.
+  const pendingPaths = new Set();
+  const keep = (review.items || []).filter(it => {
+    if (it.type === 'new_song' || it.type === 'add_parts') {
+      it.parts = it.parts.filter(p => fileMap.has(p.path) && !known.has(p.path));
+      it.parts.forEach(p => pendingPaths.add(p.path));
+      return it.parts.length > 0;
+    }
+    return false;            // relink / missing / changed are recomputed every scan
+  });
+
+  const items = [...keep];
+  const missing = [...known.values()].filter(k => !fileMap.has(k.part.path));
+  const maybeChanged = [...known.values()].filter(k => {
+    const f = fileMap.get(k.part.path);
+    return f && (k.part.size !== f.size || k.part.mtime !== f.mtime);
+  });
+  let newFiles = files.filter(f => !known.has(f.path) && !ignored.has(f.path) && !pendingPaths.has(f.path));
+  log(`${files.length} PDF sur le disque, ${known.size} connus, ${newFiles.length} nouveaux, ${missing.length} manquants`);
+
+  // Changed files: confirm with the checksum.
+  const touchUp = [];
+  if (maybeChanged.length) {
+    log(`Vérification de ${maybeChanged.length} fichier(s) dont la taille ou la date a changé…`);
+    const h = await hashFn(maybeChanged.map(k => k.part.path));
+    for (const k of maybeChanged) {
+      const f = fileMap.get(k.part.path);
+      if (k.part.sha256 && h[k.part.path] !== k.part.sha256) {
+        items.push({ id: rid(), type: 'changed', song_id: k.song.id, path: k.part.path, sha256: h[k.part.path], size: f.size, mtime: f.mtime });
+      } else {
+        touchUp.push({ path: k.part.path, sha256: h[k.part.path], size: f.size, mtime: f.mtime });  // same content or no hash yet
+      }
+    }
+  }
+
+  // Disappeared files: try to find where they went (same checksum, then similar name/folder).
+  if (missing.length && newFiles.length) {
+    log(`Recherche de ${missing.length} fichier(s) manquant(s) parmi ${newFiles.length} nouveau(x)…`);
+    const h = await hashFn(newFiles.map(f => f.path));
+    const used = new Set();
+    for (const k of missing) {
+      let match = null, reason = '';
+      if (k.part.sha256) {
+        match = newFiles.find(f => !used.has(f.path) && h[f.path] === k.part.sha256);
+        if (match) reason = 'même contenu (déplacé ou renommé)';
+      }
+      if (!match) {
+        let best = 0;
+        for (const f of newFiles) {
+          if (used.has(f.path)) continue;
+          let score = similarity(stem(f.path), stem(k.part.path));
+          if (basename(f.path) === basename(k.part.path)) score = Math.max(score, 0.9);
+          if (dirname(f.path) === dirname(k.part.path)) score += 0.2;
+          else score += 0.1 * similarity(dirname(f.path), dirname(k.part.path));
+          if (score > best) { best = score; match = f; }
+        }
+        if (best < 0.6) match = null;
+        else reason = 'nom ou dossier proche, contenu différent';
+      }
+      if (match) {
+        used.add(match.path);
+        items.push({ id: rid(), type: 'relink', song_id: k.song.id, from: k.part.path, to: match.path, reason,
+          sha256: h[match.path], size: match.size, mtime: match.mtime });
+      } else {
+        items.push({ id: rid(), type: 'missing', song_id: k.song.id, path: k.part.path });
+      }
+    }
+    newFiles = newFiles.filter(f => !used.has(f.path));
+  } else {
+    for (const k of missing) items.push({ id: rid(), type: 'missing', song_id: k.song.id, path: k.part.path });
+  }
+
+  // New files: group by folder into proposed songs, or extra parts for a song that already uses the folder.
+  const folderToSong = new Map();
+  for (const s of m.songs) { const d = songFolder(s); if (d && d.includes('/')) folderToSong.set(d, s); }
+  const groups = new Map();
+  for (const f of newFiles) {
+    const d = dirname(f.path);
+    const key = d.includes('/') ? d : `${d}#${norm(titleFromFileName(f.path))}`;   // flat carnet folder: group by title
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+  for (const [key, group] of groups) {
+    const folder = key.split('#')[0];
+    const parts = sortParts(m, group.map(f => ({ path: f.path, size: f.size, mtime: f.mtime, include: true, ...guessPart(f.path, m) })));
+    const song = folderToSong.get(folder);
+    if (song) {
+      items.push({ id: rid(), type: 'add_parts', song_id: song.id, folder, parts });
+    } else {
+      const g = guessSong(folder, m);
+      if (!folder.includes('/')) g.title = titleFromFileName(group[0].path);
+      items.push({ id: rid(), type: 'new_song', folder, title: g.title, carnet: g.carnet, carnetName: g.carnetName,
+        carnetFolder: g.carnetFolder, no: g.no, in_carnets: true, parts });
+    }
+  }
+  const order = { relink: 0, changed: 1, missing: 2, add_parts: 3, new_song: 4 };
+  items.sort((a, b) => order[a.type] - order[b.type] || String(a.folder || a.path || a.from).localeCompare(String(b.folder || b.path || b.from), undefined, { numeric: true }));
+  return { review: { scanned_at: new Date().toISOString(), items, ignored: [...ignored] }, touchUp };
+}
+
+// ---------- V1 import ----------
+
+/** Convert a V1 dbMaker project (.library.json) into a V2 manifest. */
+export function importV1(v1) {
+  const m = emptyManifest();
+  m.version = (v1.manifest && v1.manifest.version) || 0;
+  const carnetMap = new Map();
+  const instruments = new Set();
+  for (const s of v1.songs || []) {
+    const book = (s.books || [])[0];
+    let carnet = null;
+    if (book) {
+      const id = slug(book.bookname);
+      if (!carnetMap.has(id)) {
+        const folder = (s.parts[0]?.pdf_path || '').split('/')[0];
+        carnetMap.set(id, { id, name: humanize(book.bookname), folder: norm(folder) === norm(book.bookname) ? folder : '', retired: [] });
+      }
+      carnet = id;
+    }
+    m.songs.push({
+      id: s.id, title: s.title, carnet, no: book ? book.no || null : null, in_carnets: true,
+      parts: (s.parts || []).map(p => { instruments.add(p.instrument); return { instrument: p.instrument, voice: p.voice || '', version: 'bw', path: p.pdf_path }; }),
+    });
+  }
+  const colourOrder = ['jaune', 'orange', 'rouge', 'rose', 'bleu', 'vert'];
+  m.carnets = [...carnetMap.values()].sort((a, b) => (colourOrder.indexOf(a.id) + 1 || 99) - (colourOrder.indexOf(b.id) + 1 || 99));
+  const pref = ['Flute', 'Clarinette', 'Saxophone alto', 'Trompette', 'Saxophone tenor', 'Euphonium', 'Trombone', 'Souba',
+    'Hautbois', 'Clarinette basse', 'Saxophone soprano', 'Saxophone baryton', 'Requinto', 'Batterie', 'Guitare', 'Voix', 'Conducteur'];
+  m.instruments = [...pref.filter(i => instruments.has(i)), ...[...instruments].filter(i => !pref.includes(i)).sort()];
+  return m;
+}
+
+// ---------- export ----------
+
+export function archiveName(song, part, used) {
+  const base = [slug(song.id, 'song'), slug(part.instrument, 'part'), part.voice ? slug(part.voice) : null, part.version]
+    .filter(Boolean).join('-');
+  let name = `pdfs/${base}.pdf`, n = 2;
+  while (used.has(name)) name = `pdfs/${base}-${n++}.pdf`;
+  used.add(name);
+  return name;
+}
+
+/**
+ * Tablet manifest + list of PDFs to pack.
+ * opts: {carnets:Set|null (null=all, '' key = no carnet), instruments:Set|null, versions:Set|null,
+ *        notInCarnets:bool, fullCatalogue:bool}
+ */
+export function buildExport(m, opts) {
+  const used = new Set();
+  const files = [];
+  const songs = [];
+  const songWanted = s =>
+    (!opts.carnets || opts.carnets.has(s.carnet || '')) && (s.in_carnets || opts.notInCarnets);
+  const partWanted = p =>
+    (!opts.instruments || opts.instruments.has(p.instrument)) && (!opts.versions || opts.versions.has(p.version));
+  for (const s of sortSongs(m, m.songs)) {
+    const sw = songWanted(s);
+    if (!sw && !opts.fullCatalogue) continue;
+    const parts = [];
+    for (const p of sortParts(m, s.parts)) {
+      const packed = sw && partWanted(p);
+      if (!packed && !opts.fullCatalogue) continue;
+      const pdf = archiveName(s, p, used);
+      if (packed) files.push({ pdf, path: p.path });
+      parts.push({ instrument: p.instrument, voice: p.voice || null, version: p.version, pdf, sha256: p.sha256 || null, size: p.size ?? null });
+    }
+    if (!parts.length && !opts.fullCatalogue) continue;
+    songs.push({ id: s.id, title: s.title, carnet: s.carnet, no: s.no, in_carnets: s.in_carnets, parts });
+  }
+  const manifest = {
+    format: FORMAT, version: m.version, date: m.date,
+    carnets: m.carnets.map(c => ({ id: c.id, name: c.name })),
+    instruments: m.instruments, versions: m.versions,
+    setlists: m.setlists, songs,
+  };
+  return { manifest, files };
+}

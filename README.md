@@ -1,0 +1,62 @@
+# partEB authoring tool (V2, proof of concept)
+
+Browser tool that replaces the PyQt `manifest_builder.py`. It works on one plain folder of PDFs.
+The only database is `manifest.json` at the root of that folder.
+
+## Run it on the laptop
+
+```bash
+./run-local.sh /path/to/library
+```
+
+Then open <http://localhost:8000>. Needs PHP 8 (`sudo apt install php-cli`), nothing else: no database, no build step, no internet.
+The server only listens on localhost.
+
+First time: **Carnets & lists → Import a V1 project** with `../partslib.library.json`, then **Save**, then **Scan folder** to find every PDF the V1 project did not know.
+
+## Passwords (read-only and edit access)
+
+Copy `config.example.php` to `config.php` and set two passwords:
+
+```php
+$READ_PASSWORD = '...';   // see songs, parts, PDFs, export: change nothing
+$EDIT_PASSWORD = '...';   // everything
+```
+
+(or the environment variables `PARTEB_READ_PASSWORD` / `PARTEB_EDIT_PASSWORD`). Plain text works; a hash is safer:
+`php -r 'echo password_hash("secret", PASSWORD_DEFAULT), "\n";'`.
+With no password set, anyone who reaches the server can edit: fine on `localhost`, not on a network.
+The server enforces it (a read-only login cannot save or scan), the login lasts 30 days, and changing a password logs everyone out.
+`router.php` (php -S) and `.htaccess` (Apache) serve only the app files, never the other files of this folder.
+
+To try from a phone on the same Wi-Fi: `HOST=0.0.0.0 ./run-local.sh`.
+
+## What is in the library folder
+
+| File | Role |
+| --- | --- |
+| `manifest.json` | The library: songs, carnets, instruments, versions, set lists, which PDF is which part (path + sha256). |
+| `.authoring/review.json` | Scan results waiting for review, and the list of ignored files. |
+| `.authoring/hashcache.json` | Checksum cache (path + size + date), so a rescan is fast. |
+| `.authoring/backups/` | The last 30 versions of `manifest.json`, one per save. |
+
+Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in one place at a time: the tool refuses to save if `manifest.json` changed on disk since it was loaded (another edit or a sync), instead of overwriting it.
+
+## Features (POC)
+
+- **Songs**: title, id, carnet and number, "in carnets" flag. Parts table (instrument, voice, version) with PDF preview, missing PDFs flagged, instruments with no part listed. Add unclassified PDFs from the song folder or from anywhere.
+- **Carnet numbers are never given twice**: deleting a song retires its number in its carnet; a song dropped from the carnets keeps its number (untick "in carnets").
+- **Scan folder** (only on request): lists new PDFs grouped into proposed songs (title, carnet and number from the folder name, instrument / voice / colour version from the file name), new PDFs in the folder of a known song, PDFs whose content changed, and disappeared PDFs. A disappeared PDF is matched to a new file (same checksum, then similar name or folder) and proposed as a move. Nothing enters the manifest until accepted.
+- **Carnets & lists**: carnet order and folder, retired numbers, instruments (order, rename everywhere), versions (open list: B&W, Colour, …), optional published set lists, library version.
+- **Save** bumps the library version and date when the catalogue changed, and fills in checksums.
+- **Export**: ZIP (`manifest.json` + `pdfs/`) or manifest only, filtered by carnet, instrument and version, with the full catalogue or only the selection. The ZIP is built in the browser.
+
+## Design
+
+- `index.html`, `style.css`, `js/*.js`: static page, plain ES modules.
+- `js/storage.js`: the only place that knows where files live. `PhpStorage` talks to `api.php`. A browser folder access or Google Drive implementation would expose the same methods.
+- `api.php`: the only server code (list PDFs, read/write the two JSON files, serve a PDF, checksums). Refuses any path outside the library folder and only writes `manifest.json` and `.authoring/*.json`.
+
+## Later, on Apache
+
+Copy this folder into the web root, create `config.php` from `config.example.php` pointing at the Nextcloud folder, and protect the folder with Basic auth (`.htaccess` with `AuthType Basic` + `Require valid-user`). After the tool writes files, run `occ files:scan` (cron) so Nextcloud sees them.

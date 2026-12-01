@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bibliothèque partEB</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong>Bibliothèque partEB</strong>
+  <span id="libinfo" class="muted"></span>
+  <span id="status" class="muted"></span>
+  <span id="role" class="tag ok" hidden>lecture seule</span>
+  <span class="spacer"></span>
+  <button id="btn-scan" title="Chercher les PDF nouveaux, modifiés ou manquants dans le dossier de la bibliothèque">Analyser le dossier</button>
+  <button id="btn-save" class="primary" title="Enregistrer le manifeste et la liste à vérifier (Ctrl+S)">Enregistrer</button>
+  <button id="btn-logout" hidden title="Se déconnecter">Déconnexion</button>
+</header>
+<nav id="tabs">
+  <button data-tab="songs">Morceaux</button>
+  <button data-tab="instr">Par instrument</button>
+  <button data-tab="review">À vérifier <span id="review-count" class="badge"></span></button>
+  <button data-tab="library">Carnets &amp; programmes</button>
+  <button data-tab="export">Exporter</button>
+</nav>
+<main>
+  <section id="view"></section>
+  <div class="splitter" id="split-preview" data-split="preview" title="Glisser pour redimensionner (double-clic : taille d’origine)"></div>
+  <aside id="preview">
+    <div class="preview-head"><span id="preview-name" class="muted">Cliquer sur une partie pour voir son PDF</span>
+      <a id="preview-open" target="_blank" hidden>ouvrir ↗</a>
+      <button id="preview-close" class="link" title="Fermer l’aperçu">✕</button></div>
+    <iframe id="preview-frame" title="Aperçu du PDF"></iframe>
+  </aside>
+</main>
+<div id="toast" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
