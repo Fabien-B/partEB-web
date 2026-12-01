@@ -57,6 +57,12 @@ export class PhpStorage {
     this.etags[file] = (await res.json()).etag;
   }
 
+  /** Files read or written by this page that someone else has saved since: [file]. */
+  async changedFiles() {
+    const now = await (await this._fetch({ a: 'stamp' })).json();
+    return Object.keys(this.etags).filter(f => f in now && now[f] !== this.etags[f]);
+  }
+
   pdfUrl(path) { return this.base + '?' + new URLSearchParams({ a: 'pdf', p: path }); }
 
   async readPdf(path) { return new Uint8Array(await (await fetch(this.pdfUrl(path))).arrayBuffer()); }

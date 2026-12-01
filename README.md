@@ -57,7 +57,7 @@ It sends the last commit's app files with rsync over SSH and never touches `conf
 | `.authoring/hashcache.json` | Checksum cache (path + size + date), so a rescan is fast. |
 | `.authoring/backups/` | The last 30 versions of `manifest.json`, one per save. |
 
-Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in one place at a time: the tool refuses to save if `manifest.json` changed on disk since it was loaded (another edit or a sync), instead of overwriting it.
+Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in one place at a time: the tool refuses to save if `manifest.json` changed on disk since it was loaded (another edit or a sync), instead of overwriting it. It also checks every minute, when the tab comes back to the front and at the first edit, and shows a banner as soon as someone else has saved, so little work is lost.
 
 ## Features (POC)
 

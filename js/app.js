@@ -19,6 +19,7 @@ const S = {
   setlistId: null,
   byInstr: { instrument: null, carnet: null },   // "Par instrument" view (read only)
   busy: false,
+  conflict: false,               // someone else saved since this page loaded
   readOnly: false,               // logged in with the read password
   auth: false,                   // the server asks for a password
   base: null,                    // copy of the manifest as last loaded/saved, to show what changed
@@ -40,7 +41,10 @@ function toast(msg, ms = 3500) {
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 function status(msg) { $('#status').textContent = msg || ''; }
-function touch() { S.dirty = true; updateHeader(); }
+function touch() {
+  if (!S.dirty) checkOthers();   // first edit since load/save: make sure nobody saved in the meantime
+  S.dirty = true; updateHeader();
+}
 
 // ---------------------------------------------------------------- unsaved changes
 
@@ -88,6 +92,33 @@ function contentKey(m) {
   return JSON.stringify({ ...m, version: 0, date: '', songs: m.songs.map(s => ({ ...s, parts: s.parts.map(p => ({ ...p, mtime: 0 })) })) });
 }
 
+// ---------------------------------------------------------------- someone else saved
+
+/**
+ * Everyone shares one password, so two people can edit at once. The server refuses a save over a newer
+ * manifest (nothing is lost on disk); this warns early, instead of at save time, after all the edits.
+ */
+async function checkOthers() {
+  if (S.conflict || document.body.classList.contains('login')) return S.conflict;
+  try { S.conflict = (await storage.changedFiles()).length > 0; } catch { return false; }   // offline: try later
+  if (S.conflict) showConflict();
+  return S.conflict;
+}
+
+function showConflict() {
+  const c = $('#conflict');
+  c.hidden = false;
+  c.innerHTML = S.readOnly || !S.dirty
+    ? `La bibliothèque a été modifiée par quelqu’un d’autre. <button data-act="reload">Recharger</button>`
+    : `<strong>La bibliothèque a été modifiée par quelqu’un d’autre depuis le chargement de la page.</strong>
+       Vos modifications ne pourront pas être enregistrées : notez-les, rechargez, puis refaites-les.
+       <button data-act="reload">Recharger (perd vos modifications)</button>`;
+}
+
+// Not while saving: the page's own write would look like someone else's.
+setInterval(() => S.busy || checkOthers(), 60_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.busy) checkOthers(); });
+
 // ---------------------------------------------------------------- load / save
 
 async function load() {
@@ -113,6 +144,7 @@ async function load() {
     S.snapshot = m ? contentKey(S.m) : '';
     takeBaseline();
     S.dirty = false;
+    S.conflict = false; $('#conflict').hidden = true;
     status(`${info.root} : ${files.length} PDF` + (m ? '' : ' · pas encore de manifeste (analyser le dossier ou importer un projet V1)'));
     if (!m && S.tab === 'songs' && !S.readOnly) S.tab = 'library';
   } catch (e) {
@@ -169,6 +201,7 @@ async function fillHashes() {
 
 async function save() {
   if (S.busy || S.readOnly) return;
+  if (await checkOthers()) return toast('Pas enregistré : la bibliothèque a été modifiée par quelqu’un d’autre (voir le bandeau).', 8000);
   S.busy = true;
   try {
     await fillHashes();
@@ -182,6 +215,7 @@ async function save() {
     status(`Enregistré · version ${S.m.version}` + (errs.length ? ` · ${errs.length} problème(s) à corriger avant l’export` : ''));
     toast('Enregistré');
   } catch (e) {
+    if (e.status === 409) { S.conflict = true; showConflict(); }   // saved by someone else in the last seconds
     toast('Échec de l’enregistrement : ' + e.message, 8000);
     status('Échec de l’enregistrement');
   } finally { S.busy = false; render(); }
@@ -209,6 +243,7 @@ async function runScan() {
 function updateHeader() {
   $('#libinfo').textContent = `v${S.m.version} · ${S.m.date} · ${S.m.songs.length} morceaux`;
   $('#btn-save').classList.toggle('dirty', S.dirty);
+  if (S.conflict) showConflict();   // its wording depends on unsaved changes
   $('#role').hidden = !S.readOnly;
   $('#btn-logout').hidden = !S.auth;
   const n = S.review.items.length;
@@ -844,6 +879,9 @@ document.addEventListener('click', async e => {
     }
     case 'add-file': addFileToSong(s, t.dataset.path); return;
     case 'save': return save();
+    case 'reload':
+      if (S.dirty && !confirm('Recharger la bibliothèque ? Vos modifications non enregistrées seront perdues.')) return;
+      S.dirty = false; return load();
     case 'back-list': S.songId = null; break;
     case 'browse': S.browse.open = !S.browse.open; return renderEditor();
     case 'restore-part': {

@@ -71,6 +71,8 @@ td input.voice { width: 60px; }
 .tag.bad { background: var(--bad-soft); color: var(--bad); }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .tag.ok { background: var(--accent-soft); color: var(--accent); }
+#conflict { background: var(--bad-soft); color: var(--bad); padding: 8px 16px; border-bottom: 1px solid var(--line); }
+#conflict button { margin-left: 8px; }
 .note { background: var(--warn-soft); color: var(--warn); padding: 6px 10px; border-radius: 6px; margin: 8px 0; }
 .errors { background: var(--bad-soft); color: var(--bad); padding: 6px 10px; border-radius: 6px; margin: 8px 0; }
 .errors ul { margin: 4px 0; padding-left: 18px; }

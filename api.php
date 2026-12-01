@@ -6,6 +6,7 @@
 //   GET  api.php?a=list                      -> every PDF under the root (path, size, mtime)
 //   GET  api.php?a=read&f=manifest.json      -> file content, ETag header
 //   POST api.php?a=write&f=manifest.json     -> body = JSON; header X-If-Match = ETag read (or "new")
+//   GET  api.php?a=stamp                     -> {file: ETag} of the JSON files, to notice someone else's save
 //   GET  api.php?a=pdf&p=Jaune/x.pdf         -> the PDF, inline
 //   POST api.php?a=hash                      -> body {"paths": [...]} -> {"hashes": {path: sha256}}
 //   POST api.php?a=login                     -> body {"password": "..."} -> {"role": "read"|"edit"}
@@ -156,6 +157,13 @@ switch ($a) {
             'role' => $ROLE,
             'auth' => $AUTH_ON,
         ]);
+
+    case 'stamp':
+        $out = [];
+        foreach ($ROLE === 'edit' ? ['manifest.json', TOOL_DIR . '/review.json'] : ['manifest.json'] as $f) {
+            $out[$f] = is_file("$root/$f") ? sha1_file("$root/$f") : 'new';
+        }
+        send_json($out);
 
     case 'list':
         send_json(['files' => list_pdfs($root)]);
