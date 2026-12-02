@@ -440,7 +440,8 @@ function songEditor(s) {
   const missingInstr = M.missingInstruments(S.m, s);
   const inFolder = M.songFolder(s);
   const unassigned = unassignedFiles();
-  const sameFolder = inFolder ? unassigned.filter(f => M.dirname(f.path) === inFolder) : [];
+  const byFolder = M.songsByFolder(S.m);
+  const sameFolder = unassigned.filter(f => M.songForFolder(M.dirname(f.path), byFolder, S.m) === s);
   const D = songDiff(s), b = D.base;
   const fc = k => D.fields.has(k) ? `class="chg"${before(k === 'carnet' ? carnetLabel(b[k]) : k === 'in_carnets' ? (b[k] ? 'oui' : 'non') : b[k])}` : '';
   const verName = id => S.m.versions.find(v => v.id === id)?.name || id;
@@ -483,8 +484,8 @@ function songEditor(s) {
   </tbody></table>
   ${missingInstr.length ? `<p class="mini muted">Aucune partie pour : ${missingInstr.map(esc).join(', ')}</p>` : ''}
   <h3>Ajouter une partie</h3>
-  ${sameFolder.length ? `<p class="mini">PDF non classés dans le dossier de ce morceau :</p>
-    <table>${sameFolder.map(f => `<tr class="clickable" data-preview="${esc(f.path)}"><td class="file" title="${esc(f.path)}">${esc(M.basename(f.path))}</td>
+  ${sameFolder.length ? `<p class="mini">PDF non classés dans le dossier de ce morceau ou ses sous-dossiers :</p>
+    <table>${sameFolder.map(f => `<tr class="clickable" data-preview="${esc(f.path)}"><td class="file" title="${esc(f.path)}">${esc(inFolder && f.path.startsWith(inFolder + '/') ? f.path.slice(inFolder.length + 1) : M.basename(f.path))}</td>
     <td style="width:1%"><button data-act="add-file" data-path="${esc(f.path)}">Ajouter</button></td></tr>`).join('')}</table>` : ''}
   <div class="toolbar"><button data-act="browse" ${unassigned.length ? '' : 'disabled'}>${S.browse.open ? 'Fermer la liste' : 'Parcourir…'}</button>
     <span class="mini muted">${unassigned.length} PDF non classé(s) dans la bibliothèque</span></div>

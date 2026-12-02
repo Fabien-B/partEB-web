@@ -164,6 +164,30 @@ export function songFolder(song) {
   return [...dirs.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
+/** Folder → the songs with parts lying directly in it (carnet folders left out: they hold many songs). */
+export function songsByFolder(m) {
+  const map = new Map();
+  for (const s of m.songs) for (const p of s.parts) {
+    const d = dirname(p.path);
+    if (isCarnetFolder(d, m)) continue;
+    if (!map.has(d)) map.set(d, new Set());
+    map.get(d).add(s);
+  }
+  return map;
+}
+
+/**
+ * The song a folder belongs to: the closest folder, itself or an enclosing one below the carnet folder,
+ * that holds parts, when they are all of one song. A folder used by a single song takes its subfolders with it.
+ */
+export function songForFolder(dir, byFolder, m) {
+  for (let d = dir; d && !isCarnetFolder(d, m); d = dirname(d)) {
+    const songs = byFolder.get(d);
+    if (songs) return songs.size === 1 ? [...songs][0] : null;
+  }
+  return null;
+}
+
 export function usedNumbers(m, carnetId, exceptSongId = null) {
   const used = new Map();
   for (const s of m.songs) if (s.carnet === carnetId && s.no != null && s.id !== exceptSongId) used.set(s.no, s);
@@ -321,9 +345,9 @@ export async function scan(m, review, files, hashFn, log = () => {}) {
     for (const k of missing) items.push({ id: rid(), type: 'missing', song_id: k.song.id, path: k.part.path });
   }
 
-  // New files: group by folder into proposed songs, or extra parts for a song that already uses the folder.
-  const folderToSong = new Map();
-  for (const s of m.songs) { const d = songFolder(s); if (d && !isCarnetFolder(d, m)) folderToSong.set(d, s); }
+  // New files: group by folder into proposed songs, or extra parts for the one song that uses the folder
+  // or an enclosing folder.
+  const byFolder = songsByFolder(m);
   const groups = new Map();
   for (const f of newFiles) {
     const d = dirname(f.path);
@@ -334,7 +358,7 @@ export async function scan(m, review, files, hashFn, log = () => {}) {
   for (const [key, group] of groups) {
     const folder = key.split('#')[0];
     const parts = sortParts(m, group.map(f => ({ path: f.path, size: f.size, mtime: f.mtime, include: true, ...guessPart(f.path, m) })));
-    const song = folderToSong.get(folder);
+    const song = key.includes('#') ? null : songForFolder(folder, byFolder, m);
     if (song) {
       items.push({ id: rid(), type: 'add_parts', song_id: song.id, folder, parts });
     } else {
