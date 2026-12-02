@@ -795,10 +795,15 @@ function exportOpts() {
   };
 }
 
+const fmtSize = b => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} ko`
+  : `${(b / (b < 1e9 ? 1e6 : 1e9)).toLocaleString('fr', { maximumFractionDigits: 1 })} ${b < 1e9 ? 'Mo' : 'Go'}`;
+
 function renderExport(v) {
   const errs = M.validate(S.m);
   const { manifest, files } = M.buildExport(S.m, exportOpts());
   const missing = files.filter(f => !S.fileMap.has(f.path));
+  // The ZIP is stored, not compressed (PDFs barely compress): its size is the files' size, plus a little.
+  const bytes = files.reduce((n, f) => n + (S.fileMap.get(f.path)?.size || 0), 0) + JSON.stringify(manifest, null, 1).length;
   const box = (group, val, label, list) =>
     `<label><input type="checkbox" data-ex="${group}" value="${esc(val)}" ${!list || list.includes(val) ? 'checked' : ''}> ${esc(label)}</label>`;
   const allBox = (group, label) => {
@@ -817,7 +822,7 @@ function renderExport(v) {
   </div>
   <h3>Résultat</h3>
   <p class="mini muted">Le manifeste contient toujours tout le catalogue. La sélection choisit seulement les PDF mis dans le ZIP : les autres parties apparaissent grisées sur les tablettes.</p>
-  <p>${manifest.songs.length} morceaux dans le manifeste (catalogue complet), ${files.length} PDF dans le ZIP${missing.length ? `, <span class="tag bad">${missing.length} absent(s) du disque</span>` : ''}.</p>
+  <p>${manifest.songs.length} morceaux dans le manifeste (catalogue complet), ${files.length} PDF dans le ZIP (${fmtSize(bytes)})${missing.length ? `, <span class="tag bad">${missing.length} absent(s) du disque</span>` : ''}.</p>
   <div class="toolbar"><button class="primary" data-act="zip" ${errs.length || !files.length ? 'disabled' : ''}>Télécharger le ZIP</button>
     <button data-act="manifest-only" ${errs.length ? 'disabled' : ''}>Télécharger seulement manifest.json</button>
     <progress id="ex-progress" value="0" max="1" hidden></progress> <span id="ex-msg" class="mini muted"></span></div>
