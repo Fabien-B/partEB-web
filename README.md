@@ -37,7 +37,8 @@ To try from a phone on the same Wi-Fi: `HOST=0.0.0.0 ./run-local.sh`.
 <http://localhost:8000/app/>, enter the read (or edit) password, pick your instrument, browse by carnet or set list,
 open a song. The part is chosen as in the spec (last part played, else preferred voice, else 1st voice; colour falls
 back to B&W; asks when there is no part for your instrument). Viewer: pdf.js, tap left/right or arrow/page keys
-(pedals) to turn pages, rotation, zoom (buttons, pinch, Ctrl+wheel), part switcher, screen kept on.
+(pedals) to turn pages, rotation, zoom (buttons, pinch, Ctrl+wheel), part switcher, screen kept on,
+song list beside the score as in the editor (☰ or L key; closed at start, over the score on phones).
 Per-song memory (part, rotation, zoom) stays on the device and is reset when that PDF changes.
 "Enregistrer pour hors-ligne" stores a carnet's or set list's parts for your instrument; the app then opens without
 the server, with the other parts greyed out. pdf.js 4.10 is in `app/vendor/` (no CDN, works offline).

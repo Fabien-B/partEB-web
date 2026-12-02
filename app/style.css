@@ -88,13 +88,28 @@ a.song.off { opacity: .4; pointer-events: none; }
 .vtitle { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
 .tools { display: flex; align-items: center; gap: 2px; }
 .pageno { font-size: 13px; min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; }
-.stage { flex: 1; overflow: auto; display: flex; padding: 4px; touch-action: pan-x pan-y; user-select: none; position: relative; }
+.vbody { flex: 1; display: flex; min-height: 0; position: relative; }
+.vbody.closed .vsongs { display: none; }
+.vsongs { flex: 0 0 280px; display: flex; flex-direction: column; min-height: 0; background: var(--panel); color: var(--text); border-right: 1px solid var(--line); }
+.vsongs .filters { padding: 8px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); }
+.vsongs label { display: flex; align-items: center; gap: 6px; }
+.vsongs input[type=checkbox] { min-height: 0; margin: 0; }
+.vsongs ul { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+.vsongs h4 { margin: 0; padding: 6px 10px; background: var(--bg); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); position: sticky; top: 0; }
+.vsongs a { display: flex; align-items: center; gap: 8px; padding: 8px 10px; min-height: 40px; color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
+.vsongs a:hover { background: var(--accent-soft); }
+.vsongs a.sel { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.vsongs .no { min-width: 28px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 400; }
+.vsongs a.dropped .t { text-decoration: line-through; color: var(--muted); }
+.vsongs a.off { opacity: .4; pointer-events: none; }
+.stage { flex: 1; min-width: 0; overflow: auto; display: flex; padding: 4px; touch-action: pan-x pan-y; user-select: none; position: relative; }
 .stage canvas { margin: auto; flex: none; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.3); transform-origin: center; }
 .stage .msg { margin: auto; padding: 16px; color: #fff; text-align: center; max-width: 420px; }
 .stage .edge { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); color: #fff;
   padding: 6px 12px; border-radius: 6px; font-size: 13px; pointer-events: none; }
 .menu { position: absolute; top: 54px; left: 8px; z-index: 10; width: min(380px, calc(100% - 16px)); max-height: calc(100% - 70px); overflow: auto;
   background: var(--panel); color: var(--text); border-radius: 10px; padding: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.viewer:has(.vbody:not(.closed)) .menu { left: 288px; width: min(380px, calc(100% - 296px)); }   /* beside the song list */
 .menu .grp { margin-bottom: 10px; }
 .menu h4 { margin: 0 0 6px; font-size: 14px; }
 .menu .grp button { margin: 0 6px 6px 0; }
@@ -115,6 +130,8 @@ a.song.off { opacity: .4; pointer-events: none; }
   .viewer .bar button.part { flex: none; }
   .tools { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-end; }
   .viewer .bar button { padding: 4px 8px; }
+  .vsongs { position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; width: min(320px, 85%); box-shadow: 4px 0 16px rgba(0,0,0,.3); }
+  .viewer:has(.vbody:not(.closed)) .menu { left: 8px; width: min(380px, calc(100% - 16px)); }
   .menu { top: 96px; max-height: calc(100% - 110px); }
 }
 @media (max-width: 480px) {

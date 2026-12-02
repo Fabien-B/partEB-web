@@ -22,7 +22,9 @@ const S = {
   online: navigator.onLine,
   listScroll: 0,
   fromLibrary: false,       // the viewer was opened from the list: "back" can use history.back()
+  panel: { open: false, q: '', group: null, dropped: false, scroll: 0 },   // song list beside the score (closed at start)
 };
+const NARROW = matchMedia('(max-width: 700px)');   // song list over the score instead of beside it
 
 // ---------------------------------------------------------------- what this device remembers
 
@@ -343,6 +345,7 @@ function renderViewer() {
   $('#app').innerHTML = `<div class="viewer">
   <header class="bar dark">
     <button id="v-back" title="Retour à la liste (Échap)">←</button>
+    <button id="v-list" class="${S.panel.open ? 'on' : ''}" title="Afficher ou masquer la liste des morceaux (L)">☰</button>
     <span class="vtitle" title="${esc(songLabel(s))}">${esc(songLabel(s))}</span>
     <button id="v-part" class="part" title="Changer de partie">…</button>
     <span class="spacer"></span>
@@ -354,9 +357,14 @@ function renderViewer() {
       <button id="v-reset" title="Oublier la partie, la rotation et le zoom de ce morceau">↺</button>
     </span>
   </header>
-  <div id="stage" class="stage"><p class="msg">Chargement…</p></div>
+  <div id="vbody" class="vbody ${S.panel.open ? '' : 'closed'}">
+    ${songPanelHtml()}
+    <div id="stage" class="stage"><p class="msg">Chargement…</p></div>
+  </div>
   <div id="menu" class="menu" hidden></div></div>`;
+  setupSongPanel();
   $('#v-back').onclick = back;
+  $('#v-list').onclick = () => toggleSongPanel();
   $('#v-part').onclick = () => ($('#menu').hidden ? showPartMenu() : ($('#menu').hidden = true));
   $('#v-prev').onclick = () => turn(-1);
   $('#v-next').onclick = () => turn(1);
@@ -370,6 +378,79 @@ function renderViewer() {
     toast('Partie, rotation et zoom oubliés pour ce morceau.');
   };
   setupStage($('#stage'));
+}
+
+// ---------------------------------------------------------------- song list beside the score (as in the editor)
+
+function panelGroups() { return groups().filter(g => g.id !== 'dropped'); }   // the checkbox shows dropped songs
+
+function panelSongs() {
+  const P = S.panel, q = M.norm(P.q), setlist = P.group.startsWith('l:');
+  return songsOf(P.group).filter(s => (setlist || P.dropped || s.in_carnets) && (!q || M.norm(s.title).includes(q) || String(s.no) === q));
+}
+
+function panelListHtml() {
+  const setlist = S.panel.group.startsWith('l:');
+  let html = '', group;
+  for (const s of panelSongs()) {
+    if (!setlist && s.carnet !== group) { group = s.carnet; html += `<h4>${esc(carnetName(group) || 'Sans carnet')}</h4>`; }
+    const r = resolvePart(S.m, s, prefs, memoryOf(s));
+    const off = !S.online && !(r.part && S.cached.has(abs(pdfUrl(r.part))));
+    html += `<li><a href="#/morceau/${encodeURIComponent(s.id)}" data-song="${esc(s.id)}" class="${s.id === V.song?.id ? 'sel' : ''} ${s.in_carnets ? '' : 'dropped'} ${off ? 'off' : ''}">
+      <span class="no">${s.no != null ? (setlist ? esc(carnetName(s.carnet)) + ' ' : '') + s.no : ''}</span><span class="t">${esc(s.title)}</span></a></li>`;
+  }
+  return html || '<li class="muted pad">Aucun morceau ne correspond.</li>';
+}
+
+function songPanelHtml() {
+  const P = S.panel, gs = panelGroups();
+  if (!gs.some(g => g.id === P.group)) P.group = gs.some(g => g.id === S.group) ? S.group : 'all';
+  const opt = g => `<option value="${esc(g.id)}" ${g.id === P.group ? 'selected' : ''}>${esc(g.name)}</option>`;
+  const lists = gs.filter(g => g.setlist);
+  return `<aside id="v-songs" class="vsongs"><div class="filters">
+    <input type="search" id="p-q" placeholder="Chercher un titre ou un numéro" value="${esc(P.q)}" autocomplete="off">
+    <select id="p-group">${gs.filter(g => !g.setlist).map(opt).join('')}${lists.length ? `<optgroup label="Programmes">${lists.map(opt).join('')}</optgroup>` : ''}</select>
+    <label class="mini"><input type="checkbox" id="p-dropped" ${P.dropped ? 'checked' : ''}> afficher les morceaux retirés des carnets</label>
+    </div><ul id="p-list">${panelListHtml()}</ul></aside>`;
+}
+
+function renderPanelList() {
+  const ul = $('#p-list');
+  if (ul) { ul.innerHTML = panelListHtml(); ul.scrollTop = 0; }
+}
+
+function setupSongPanel() {
+  const P = S.panel, ul = $('#p-list');
+  ul.addEventListener('scroll', () => { P.scroll = ul.scrollTop; }, { passive: true });
+  $('#p-q').addEventListener('input', e => { P.q = e.target.value; clearTimeout(setupSongPanel.timer); setupSongPanel.timer = setTimeout(renderPanelList, 150); });
+  $('#p-group').onchange = e => { P.group = e.target.value; renderPanelList(); };
+  $('#p-dropped').onchange = e => { P.dropped = e.target.checked; renderPanelList(); };
+  // Switching song from the list replaces the history entry: "back" still goes to the library.
+  ul.addEventListener('click', e => {
+    const a = e.target.closest('a[data-song]');
+    if (!a) return;
+    e.preventDefault();
+    if (NARROW.matches) P.open = false;
+    location.replace(a.getAttribute('href'));
+  });
+  if (P.open) showPanelScroll();
+}
+
+/** Restore the list's scroll, or bring the current song into view. */
+function showPanelScroll() {
+  const ul = $('#p-list');
+  if (!ul) return;
+  ul.scrollTop = S.panel.scroll;
+  const sel = ul.querySelector('a.sel');
+  if (sel && (sel.offsetTop < ul.scrollTop || sel.offsetTop + sel.offsetHeight > ul.scrollTop + ul.clientHeight)) sel.scrollIntoView({ block: 'center' });
+}
+
+function toggleSongPanel(open = !S.panel.open) {
+  S.panel.open = open;
+  $('#vbody')?.classList.toggle('closed', !open);
+  $('#v-list')?.classList.toggle('on', open);
+  if (open) showPanelScroll();
+  if (!NARROW.matches && V.doc) draw();   // beside the score: the page has less room
 }
 
 /** Part picker: my instrument first, then the others in library order. Parts not available offline are greyed. */
@@ -493,6 +574,7 @@ function setupStage(stage) {
   stage.addEventListener('click', e => {
     if (Date.now() - lastPinch < 400 || !V.doc) return;
     if (!$('#menu').hidden) { $('#menu').hidden = true; return; }
+    if (S.panel.open && NARROW.matches) { toggleSongPanel(false); return; }
     const r = stage.getBoundingClientRect();
     turn(e.clientX - r.left < r.width / 2 ? -1 : 1);
   });
@@ -537,7 +619,8 @@ document.addEventListener('keydown', e => {
   const k = e.key;
   if (['ArrowRight', 'PageDown', ' '].includes(k)) { e.preventDefault(); turn(1); }
   else if (['ArrowLeft', 'PageUp'].includes(k)) { e.preventDefault(); turn(-1); }
-  else if (k === 'Escape') { if (!$('#menu').hidden) $('#menu').hidden = true; else back(); }
+  else if (k === 'Escape') { if (!$('#menu').hidden) $('#menu').hidden = true; else if (S.panel.open) toggleSongPanel(false); else back(); }
+  else if (k === 'l' || k === 'L') toggleSongPanel();
   else if (k === 'r' || k === 'R') $('#v-rot').click();
   else if (k === '+' || k === '=') $('#v-in').click();
   else if (k === '-') $('#v-out').click();
