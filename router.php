@@ -6,6 +6,13 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 if ($path === '/app') { header('Location: /app/'); exit; }
 
 // Authoring tool
+// Published library for the tablets: library.php/manifest.json, library.php/<path>
+if (str_starts_with($path, '/library.php/')) {
+    $_SERVER['PATH_INFO'] = rawurldecode(substr($path, strlen('/library.php')));
+    require __DIR__ . '/library.php';
+    exit;
+}
+
 if ($path === '/' || $path === '/index.html' || $path === '/style.css' || $path === '/api.php'
     || preg_match('#^/js/[a-z0-9_-]+\.js$#', $path)) {
     return false;   // let the built-in server handle it

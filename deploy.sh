@@ -22,11 +22,11 @@ DEST="$(cat .deploy-target 2>/dev/null || true)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-git archive HEAD index.html style.css api.php .htaccess js app | tar -x -C "$TMP"
+git archive HEAD index.html style.css api.php library.php .htaccess js app | tar -x -C "$TMP"
 
 echo "Deploying $(git log -1 --format='%h %s') to $DEST ${DRY:+(dry run)}"
 rsync -rlpz --checksum --delete --itemize-changes $DRY --chmod=D755,F644 \
-  --include='/index.html' --include='/style.css' --include='/api.php' --include='/.htaccess' \
+  --include='/index.html' --include='/style.css' --include='/api.php' --include='/library.php' --include='/.htaccess' \
   --include='/js/***' --include='/app/***' --exclude='*' \
   "$TMP/" "$DEST/"
 echo "Done. Players get the new version the next time they open the app online."
