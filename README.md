@@ -74,7 +74,7 @@ Everything is plain text, safe to sync with Nextcloud or Google Drive. Edit in o
 - **Scan folder** (only on request): lists new PDFs grouped into proposed songs (title, carnet and number from the folder name, instrument / voice / colour version from the file name), new PDFs in the folder of a known song (or any subfolder of it, when that folder holds parts of that one song only), PDFs whose content changed, and disappeared PDFs. A disappeared PDF is matched to a new file (same checksum, then similar name or folder) and proposed as a move. Nothing enters the manifest until accepted.
 - **Carnets & lists**: carnet order and folder, retired numbers, instruments (order, rename everywhere), versions (open list: B&W, Colour, …), optional published set lists, library version.
 - **Save** bumps the library version and date when the catalogue changed, and fills in checksums.
-- **Export**: ZIP (`manifest.json` + `pdfs/`) or manifest only, filtered by carnet, instrument and version, with the full catalogue or only the selection. The ZIP is built in the browser.
+- **Export**: ZIP (a trimmed copy of the library folder: `manifest.json` plus the selected PDFs at their library paths, so it can be unzipped and served as-is) or manifest only, filtered by carnet, instrument and version, with the full catalogue or only the selection. The ZIP is built in the browser.
 
 ## Design
 

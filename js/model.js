@@ -407,25 +407,16 @@ export function importV1(v1) {
 
 // ---------- export ----------
 
-export function archiveName(song, part, used) {
-  const base = [slug(song.id, 'song'), slug(part.instrument, 'part'), part.voice ? slug(part.voice) : null, part.version]
-    .filter(Boolean).join('-');
-  let name = `pdfs/${base}.pdf`, n = 2;
-  while (used.has(name)) name = `pdfs/${base}-${n++}.pdf`;
-  used.add(name);
-  return name;
-}
-
 /**
- * Tablet manifest + list of PDFs to pack.
+ * Tablet manifest + list of PDFs to pack. The ZIP is a trimmed copy of the library folder: the same
+ * manifest format and every PDF at its library path, so an unzipped export can be served as-is.
  * opts: {carnets:Set|null (null=all, '' key = no carnet), instruments:Set|null, versions:Set|null,
  *        notInCarnets:bool, fullCatalogue:bool}
  */
 export function buildExport(m, opts) {
-  const used = new Set();
   const files = [];
   const songs = [];
-  const packedAs = new Map();   // library path -> pdf name in the ZIP: a PDF shared by several parts is packed once
+  const packed = new Set();   // library paths already in the ZIP: a PDF shared by several parts is packed once
   const songWanted = s =>
     (!opts.carnets || opts.carnets.has(s.carnet || '')) && (s.in_carnets || opts.notInCarnets);
   const partWanted = p =>
@@ -435,14 +426,10 @@ export function buildExport(m, opts) {
     if (!sw && !opts.fullCatalogue) continue;
     const parts = [];
     for (const p of sortParts(m, s.parts)) {
-      const packed = sw && partWanted(p);
-      if (!packed && !opts.fullCatalogue) continue;
-      let pdf = packed && packedAs.get(p.path);
-      if (!pdf) {
-        pdf = archiveName(s, p, used);
-        if (packed) { packedAs.set(p.path, pdf); files.push({ pdf, path: p.path }); }
-      }
-      parts.push({ instrument: p.instrument, voice: p.voice || null, version: p.version, pdf, sha256: p.sha256 || null, size: p.size ?? null });
+      const wanted = sw && partWanted(p);
+      if (!wanted && !opts.fullCatalogue) continue;
+      if (wanted && !packed.has(p.path)) { packed.add(p.path); files.push({ path: p.path }); }
+      parts.push({ instrument: p.instrument, voice: p.voice || '', version: p.version, path: p.path, sha256: p.sha256 || null, size: p.size ?? null });
     }
     if (!parts.length && !opts.fullCatalogue) continue;
     songs.push({ id: s.id, title: s.title, carnet: s.carnet, no: s.no, in_carnets: s.in_carnets, parts });

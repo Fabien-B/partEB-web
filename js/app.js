@@ -856,7 +856,7 @@ async function exportZip(manifestOnly) {
     let skipped = 0;
     for (let i = 0; i < files.length; i++) {
       if (!S.fileMap.has(files[i].path)) { skipped++; continue; }
-      zip.add(files[i].pdf, await storage.readPdf(files[i].path));
+      zip.add(files[i].path, await storage.readPdf(files[i].path));
       prog.value = i + 1; msg.textContent = `${i + 1}/${files.length}`;
     }
     download(zip.blob(), `partEB-library-${stamp}.zip`);

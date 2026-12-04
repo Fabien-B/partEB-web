@@ -48,7 +48,7 @@ export class ZipWriter {
 
     const cen = new DataView(new ArrayBuffer(46));
     cen.setUint32(0, 0x02014b50, true);
-    cen.setUint16(4, 20, true);
+    cen.setUint16(4, 0x0314, true);         // made by Unix (3), spec 2.0: some unzip builds re-encode names from MS-DOS archives
     cen.setUint16(6, 20, true);
     cen.setUint16(8, 0x0800, true);
     cen.setUint16(10, 0, true);
@@ -58,6 +58,7 @@ export class ZipWriter {
     cen.setUint32(20, data.length, true);
     cen.setUint32(24, data.length, true);
     cen.setUint16(28, nameBytes.length, true);
+    cen.setUint32(38, 0o100644 << 16 >>> 0, true);   // Unix mode: regular file, rw-r--r--
     cen.setUint32(42, this.offset, true);
     this.central.push(cen, nameBytes);
 
