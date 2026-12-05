@@ -67,7 +67,7 @@ function takeBaseline() {
   });
 }
 
-const SONG_FIELDS = ['title', 'id', 'carnet', 'no', 'in_carnets'];
+const SONG_FIELDS = ['title', 'id', 'carnet', 'no', 'in_carnets', 'duration'];
 const PART_FIELDS = ['instrument', 'voice', 'version', 'path', 'sha256'];
 
 /** What changed in a song since the last save. */
@@ -433,6 +433,7 @@ function songView(s) {
   <div class="form">
     <label>Carnet</label><span>${esc(carnetLabel(s.carnet))}${s.no != null ? ` · n° ${s.no}` : ''}</span>
     <label>Dans les carnets</label><span>${s.in_carnets ? 'oui' : 'non, retiré des carnets'}</span>
+    ${s.duration != null ? `<label>Durée</label><span>${M.formatDuration(s.duration)}</span>` : ''}
   </div>
   <h3>Parties (${parts.length})</h3>
   <table><thead><tr><th>Instrument</th><th>Voix</th><th>Version</th><th>Fichier</th></tr></thead><tbody>
@@ -461,7 +462,7 @@ function songEditor(s) {
   const byFolder = M.songsByFolder(S.m);
   const sameFolder = unassigned.filter(f => M.songForFolder(M.dirname(f.path), byFolder, S.m) === s);
   const D = songDiff(s), b = D.base;
-  const fc = k => D.fields.has(k) ? `class="chg"${before(k === 'carnet' ? carnetLabel(b[k]) : k === 'in_carnets' ? (b[k] ? 'oui' : 'non') : b[k])}` : '';
+  const fc = k => D.fields.has(k) ? `class="chg"${before(k === 'carnet' ? carnetLabel(b[k]) : k === 'in_carnets' ? (b[k] ? 'oui' : 'non') : k === 'duration' ? M.formatDuration(b[k]) : b[k])}` : '';
   const verName = id => S.m.versions.find(v => v.id === id)?.name || id;
   const state = D.added ? '<span class="tag add">nouveau · non enregistré</span>'
     : D.changed ? '<span class="tag chg">modifié · non enregistré</span>' : '';
@@ -477,6 +478,8 @@ function songEditor(s) {
       ${s.carnet && s.no == null ? `<button class="link" data-act="take-free">prendre le ${free}</button>` : ''}</span>
     <label>Dans les carnets</label><span><label ${fc('in_carnets')}><input type="checkbox" data-song-field="in_carnets" ${s.in_carnets ? 'checked' : ''}></label>
       ${help('Synchronisé par défaut. Décocher quand le morceau sort des carnets officiels : il garde son numéro.')}</span>
+    <label>Durée</label><span><input data-song-field="duration" value="${M.formatDuration(s.duration)}" placeholder="m:ss" size="7" ${fc('duration')}>
+      ${help('Minutes et secondes, par exemple 3:45 ou 3\'45 (un nombre seul compte en minutes). Laisser vide si elle n’est pas connue.')}</span>
   </div>
   <h3>Parties (${s.parts.length})</h3>
   <table><thead><tr><th>Instrument</th><th>Voix</th><th>Version</th><th>Fichier</th><th></th></tr></thead><tbody>
@@ -791,6 +794,22 @@ function ignoreRest(it) {
 
 // ----- Carnets & lists tab
 
+// Set list totals, computed on screen only (never stored): a song with no duration counts as 3 minutes and the
+// totals are then shown as estimates; the second total adds 1 minute between two songs.
+const GUESS_DURATION = 180;
+const GAP_DURATION = 60;
+
+function setlistTotal(sl) {
+  const n = sl.songs.length;
+  if (!n) return '';
+  const missing = sl.songs.filter(id => song(id)?.duration == null).length;
+  const music = sl.songs.reduce((t, id) => t + (song(id)?.duration ?? GUESS_DURATION), 0);
+  const est = missing ? '≈ ' : '';
+  return `<p class="mini" style="margin:6px 0">Durée des morceaux : <strong>${est}${M.formatDuration(music)}</strong>
+    · avec ${M.formatDuration(GAP_DURATION)} entre les morceaux : <strong>${est}${M.formatDuration(music + (n - 1) * GAP_DURATION)}</strong>
+    ${missing ? `<br><span class="muted">Estimées : ${missing} morceau${missing > 1 ? 'x' : ''} sans durée, compté${missing > 1 ? 's' : ''} ${M.formatDuration(GUESS_DURATION)}.</span>` : ''}</p>`;
+}
+
 /** Songs matching the set list search box (all when empty): title, id, number, or carnet + number ("rose 18"). */
 function setlistMatches() {
   const q = M.norm(S.slq);
@@ -858,7 +877,9 @@ function renderLibrary(v) {
     <div class="toolbar"><select id="sl-pick"><option value="">— choisir —</option>${S.m.setlists.map(x => `<option value="${esc(x.id)}" ${x.id === S.setlistId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
       <input id="new-sl" placeholder="Nouveau programme"><button data-act="add-sl">Ajouter</button></div>
     ${sl ? `<div class="toolbar"><input id="sl-name" value="${esc(sl.name)}"><button class="link danger" data-act="del-sl">supprimer le programme</button></div>
+      ${setlistTotal(sl)}
       <table><tbody>${sl.songs.map((id, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(song(id)?.title || id)}</td>
+        <td class="mini ${song(id)?.duration != null ? '' : 'muted'}" style="white-space:nowrap" ${song(id)?.duration != null ? '' : `title="Durée inconnue : ${M.formatDuration(GUESS_DURATION)} comptées"`}>${song(id)?.duration != null ? M.formatDuration(song(id).duration) : `~${M.formatDuration(GUESS_DURATION)}`}</td>
         <td style="white-space:nowrap"><button class="link" data-act="sl-move" data-i="${i}" data-d="-1">↑</button><button class="link" data-act="sl-move" data-i="${i}" data-d="1">↓</button>
         <button class="link danger" data-act="sl-del" data-i="${i}">✕</button></td></tr>`).join('')}</tbody></table>
       <details id="sl-add-box" class="sl-search" ${S.slOpen ? 'open' : ''}><summary>Ajouter des morceaux</summary>
@@ -1299,6 +1320,10 @@ document.addEventListener('change', async e => {
     const s = song(S.songId);
     let val = t.type === 'checkbox' ? t.checked : t.value;
     if (d.songField === 'no') val = val === '' ? null : Number(val);
+    if (d.songField === 'duration') {
+      val = M.parseDuration(val);
+      if (Number.isNaN(val)) { toast('Durée non comprise : écrire minutes:secondes, par exemple 3:45'); return renderEditor(); }
+    }
     if (d.songField === 'carnet') { val = val || null; if (s.carnet !== val) s.no = null; }
     if (d.songField === 'id') {
       val = M.slug(val, 'song');

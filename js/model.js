@@ -35,9 +35,28 @@ export function normalizeManifest(m) {
     if (s.in_carnets === undefined) s.in_carnets = true;
     if (s.carnet === undefined) s.carnet = null;
     if (s.no === undefined) s.no = null;
+    if (s.duration === undefined) s.duration = null;
     for (const p of s.parts) { p.version = p.version || defaultVersion(m); p.voice = p.voice ?? ''; }
   }
   return m;
+}
+
+/** Song duration: seconds (integer) or null. Typed as "3:45", "3'45", "1:02:30", or whole minutes ("4"). NaN if not understood. */
+export function parseDuration(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  const m = t.match(/^(?:(\d+)\s*[:h]\s*)?(\d+)\s*[:'’m]\s*(\d{1,2})\s*(?:s|"|″)?$/);
+  if (m) {
+    if (Number(m[3]) > 59 || (m[1] && Number(m[2]) > 59)) return NaN;
+    return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return /^\d+$/.test(t) ? Number(t) * 60 : NaN;
+}
+
+export function formatDuration(sec) {
+  if (sec == null || !Number.isFinite(sec)) return '';
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
 export const defaultVersion = m => (m.versions[0] && m.versions[0].id) || 'bw';
@@ -432,7 +451,7 @@ export function buildExport(m, opts) {
       parts.push({ instrument: p.instrument, voice: p.voice || '', version: p.version, path: p.path, sha256: p.sha256 || null, size: p.size ?? null });
     }
     if (!parts.length && !opts.fullCatalogue) continue;
-    songs.push({ id: s.id, title: s.title, carnet: s.carnet, no: s.no, in_carnets: s.in_carnets, parts });
+    songs.push({ id: s.id, title: s.title, carnet: s.carnet, no: s.no, in_carnets: s.in_carnets, duration: s.duration ?? null, parts });
   }
   const manifest = {
     format: FORMAT, version: m.version, date: m.date,
@@ -481,6 +500,10 @@ export function manifestChanges(a, b, opts = {}) {
     if (x.title !== y.title) lines.push(`titre : ${q(x.title)} → ${q(y.title)}`);
     if (x.id !== y.id) lines.push(`identifiant : ${x.id} → ${y.id}`);
     if (x.carnet !== y.carnet || x.no !== y.no) lines.push(`place : ${place(a, x)} → ${place(b, y)}`);
+    if ((x.duration ?? null) !== (y.duration ?? null)) {
+      lines.push(x.duration == null ? `durée : ${formatDuration(y.duration)}` : y.duration == null ? 'durée effacée'
+        : `durée : ${formatDuration(x.duration)} → ${formatDuration(y.duration)}`);
+    }
     if (x.in_carnets !== y.in_carnets) lines.push(y.in_carnets ? 'remis dans les carnets' : 'retiré des carnets (garde son numéro)');
     // Parts: same PDF path, else same instrument, voice and version (the PDF was moved or replaced).
     const oldParts = [...x.parts];
