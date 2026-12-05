@@ -20,6 +20,8 @@ const S = {
   filter: { q: '', carnet: '*', dropped: true },
   previewPath: null,
   setlistId: null,
+  slq: '',                       // search box for songs to add to the set list
+  slOpen: false,                 // that song list is unfolded
   byInstr: { instrument: null, carnet: null },   // "Par instrument" view (read only)
   busy: false,
   conflict: false,               // someone else saved since this page loaded
@@ -789,6 +791,32 @@ function ignoreRest(it) {
 
 // ----- Carnets & lists tab
 
+/** Songs matching the set list search box (all when empty): title, id, number, or carnet + number ("rose 18"). */
+function setlistMatches() {
+  const q = M.norm(S.slq);
+  return M.sortSongs(S.m, S.m.songs.filter(s => !q || M.norm(s.title).includes(q) || M.norm(s.id).includes(q) || String(s.no) === q
+    || (s.carnet && s.no != null && M.norm(`${carnetLabel(s.carnet)} ${s.no}`).startsWith(q))));
+}
+
+/** Every song, or those matching the search box; click one to add it (Enter: the first, when searching). */
+function setlistResults(sl) {
+  const list = setlistMatches(), searching = !!M.norm(S.slq);
+  if (!list.length) return '<li class="muted mini">Aucun morceau trouvé</li>';
+  return list.map((s, i) => `<li class="${searching && i === 0 ? 'first' : ''}"><button class="link" data-act="sl-add" data-sid="${esc(s.id)}" ${searching && i === 0 ? 'title="Entrée pour l’ajouter"' : ''}>
+      ${esc((s.no != null ? carnetLabel(s.carnet) + ' ' + s.no + ' · ' : '') + s.title)}</button>
+      ${sl.songs.includes(s.id) ? '<span class="mini muted">déjà dans le programme</span>' : ''}</li>`).join('');
+}
+
+/** Add a song to the selected set list, then empty the search box, ready for the next one. */
+function setlistAdd(id) {
+  const sl = S.m.setlists.find(x => x.id === S.setlistId);
+  if (!sl || !id) return;
+  sl.songs.push(id);
+  S.slq = '';
+  touch(); render();
+  $('#sl-q')?.focus();
+}
+
 function renderLibrary(v) {
   const count = id => S.m.songs.filter(s => s.carnet === id).length;
   const instrUse = i => S.m.songs.reduce((n, s) => n + s.parts.filter(p => p.instrument === i).length, 0);
@@ -833,8 +861,10 @@ function renderLibrary(v) {
       <table><tbody>${sl.songs.map((id, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(song(id)?.title || id)}</td>
         <td style="white-space:nowrap"><button class="link" data-act="sl-move" data-i="${i}" data-d="-1">↑</button><button class="link" data-act="sl-move" data-i="${i}" data-d="1">↓</button>
         <button class="link danger" data-act="sl-del" data-i="${i}">✕</button></td></tr>`).join('')}</tbody></table>
-      <div class="toolbar" style="margin-top:6px"><select id="sl-add">${M.sortSongs(S.m, S.m.songs).map(s => `<option value="${esc(s.id)}">${esc((s.no != null ? carnetLabel(s.carnet) + ' ' + s.no + ' · ' : '') + s.title)}</option>`).join('')}</select>
-      <button data-act="sl-add">Ajouter le morceau</button></div>` : ''}
+      <details id="sl-add-box" class="sl-search" ${S.slOpen ? 'open' : ''}><summary>Ajouter des morceaux</summary>
+      <p class="mini muted" style="margin:4px 0 2px">Cliquer sur un morceau pour l’ajouter :</p>
+      <input id="sl-q" type="search" placeholder="Filtrer : titre, numéro, « rose 18 »" value="${esc(S.slq)}" autocomplete="off">
+      <ul id="sl-results">${setlistResults(sl)}</ul></details>` : ''}
   </div>
   </div>
   <h3>Importer un projet V1</h3>
@@ -1214,7 +1244,7 @@ document.addEventListener('click', async e => {
       return render();
     }
     case 'del-sl': S.m.setlists = S.m.setlists.filter(x => x.id !== S.setlistId); S.setlistId = null; touch(); break;
-    case 'sl-add': S.m.setlists.find(x => x.id === S.setlistId).songs.push($('#sl-add').value); touch(); break;
+    case 'sl-add': return setlistAdd(t.dataset.sid);
     case 'sl-del': S.m.setlists.find(x => x.id === S.setlistId).songs.splice(Number(t.dataset.i), 1); touch(); break;
     case 'sl-move': {
       const l = S.m.setlists.find(x => x.id === S.setlistId).songs, i = Number(t.dataset.i), j = i + Number(t.dataset.d);
@@ -1316,6 +1346,14 @@ document.addEventListener('change', async e => {
   if (d.ver !== undefined) { S.m.versions[Number(d.ver)].name = t.value.trim(); touch(); return render(); }
 });
 
+// The set list's song list remembers whether it is unfolded (the tab is redrawn after each change). Opening it
+// puts the cursor in its search box.
+document.addEventListener('toggle', e => {
+  if (e.target.id !== 'sl-add-box') return;
+  S.slOpen = e.target.open;
+  if (S.slOpen && document.activeElement?.closest('summary')) $('#sl-q')?.focus();
+}, true);
+
 document.addEventListener('input', e => {
   if (e.target.id === 'br-q') {
     S.browse.q = e.target.value;
@@ -1324,6 +1362,12 @@ document.addEventListener('input', e => {
       const el = $('#br-list');
       if (el) el.innerHTML = browserList(unassignedFiles(), M.songFolder(song(S.songId)));
     }, 150);
+    return;
+  }
+  if (e.target.id === 'sl-q') {
+    S.slq = e.target.value;
+    const ul = $('#sl-results');
+    if (ul) ul.innerHTML = setlistResults(S.m.setlists.find(x => x.id === S.setlistId));
     return;
   }
   if (e.target.id === 'f-q') {
@@ -1335,6 +1379,7 @@ document.addEventListener('input', e => {
 
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); }
+  if (e.target.id === 'sl-q' && e.key === 'Enter') { e.preventDefault(); if (M.norm(S.slq)) setlistAdd(setlistMatches()[0]?.id); }
 });
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('#btn-save').onclick = save;
