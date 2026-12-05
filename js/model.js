@@ -411,15 +411,15 @@ export function importV1(v1) {
  * Tablet manifest + list of PDFs to pack. The ZIP is a trimmed copy of the library folder: the same
  * manifest format and every PDF at its library path, so an unzipped export can be served as-is.
  * opts: {carnets:Set|null (null=all, '' key = no carnet), instruments:Set|null, versions:Set|null,
- *        notInCarnets:bool, fullCatalogue:bool}
+ *        notInCarnets:bool, fullCatalogue:bool, songId:string|undefined (only this song's parts, all of them)}
  */
 export function buildExport(m, opts) {
   const files = [];
   const songs = [];
   const packed = new Set();   // library paths already in the ZIP: a PDF shared by several parts is packed once
-  const songWanted = s =>
+  const songWanted = s => opts.songId ? s.id === opts.songId :
     (!opts.carnets || opts.carnets.has(s.carnet || '')) && (s.in_carnets || opts.notInCarnets);
-  const partWanted = p =>
+  const partWanted = p => !!opts.songId ||
     (!opts.instruments || opts.instruments.has(p.instrument)) && (!opts.versions || opts.versions.has(p.version));
   for (const s of sortSongs(m, m.songs)) {
     const sw = songWanted(s);

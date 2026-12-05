@@ -411,7 +411,8 @@ function songView(s) {
   const parts = M.sortParts(S.m, s.parts);
   const missingInstr = M.missingInstruments(S.m, s);
   return `
-  <div class="edit-head"><button class="back" data-act="back-list" title="Retour à la liste">←</button><h2>${esc(s.title || '(sans titre)')}</h2></div>
+  <div class="edit-head"><button class="back" data-act="back-list" title="Retour à la liste">←</button><h2>${esc(s.title || '(sans titre)')}</h2><span class="spacer"></span>
+    <button data-act="zip-song" ${s.parts.length ? '' : 'disabled'} title="ZIP avec le manifeste complet et toutes les parties de ce morceau">Exporter</button></div>
   <div class="form">
     <label>Carnet</label><span>${esc(carnetLabel(s.carnet))}${s.no != null ? ` · n° ${s.no}` : ''}</span>
     <label>Dans les carnets</label><span>${s.in_carnets ? 'oui' : 'non, retiré des carnets'}</span>
@@ -449,6 +450,7 @@ function songEditor(s) {
     : D.changed ? '<span class="tag chg">modifié · non enregistré</span>' : '';
   return `
   <div class="edit-head"><button class="back" data-act="back-list" title="Retour à la liste">←</button><h2>${esc(s.title || '(sans titre)')}</h2>${state}<span class="spacer"></span>
+    <button data-act="zip-song" ${s.parts.length ? '' : 'disabled'} title="ZIP avec le manifeste complet et toutes les parties de ce morceau">Exporter</button>
     <button class="primary ${S.dirty ? 'dirty' : ''}" data-act="save" ${S.dirty ? '' : 'disabled'} title="Enregistrer toutes les modifications (Ctrl+S)">Enregistrer</button></div>
   <div class="form">
     <label>Titre</label><input data-song-field="title" value="${esc(s.title)}" ${fc('title')}>
@@ -840,27 +842,35 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-async function exportZip(manifestOnly) {
+/** songId: pack only that song's parts (the manifest is still the whole catalogue). */
+async function exportZip(manifestOnly, songId) {
   if (S.busy) return;
+  if (songId) {
+    const errs = M.validate(S.m);
+    if (errs.length) { toast(`${errs.length} problème(s) à corriger avant l’export (voir Carnets & programmes).`, 6000); return; }
+  }
   S.busy = true;
   try {
     if (!S.readOnly) await fillHashes();
-    const { manifest, files } = M.buildExport(S.m, exportOpts());
+    const { manifest, files } = M.buildExport(S.m, songId ? { fullCatalogue: true, songId } : exportOpts());
     const json = JSON.stringify(manifest, null, 1);
     const stamp = `v${S.m.version}-${S.m.date}`;
     if (manifestOnly) { download(new Blob([json], { type: 'application/json' }), `manifest-${stamp}.json`); return; }
     const zip = new ZipWriter();
     zip.add('manifest.json', json);
+    // Progress shows on the export tab; a song export just reports in the status bar.
     const prog = $('#ex-progress'), msg = $('#ex-msg');
-    prog.hidden = false; prog.max = files.length;
+    const report = t => (msg ? (msg.textContent = t) : status(t));
+    if (prog) { prog.hidden = false; prog.max = files.length; }
     let skipped = 0;
     for (let i = 0; i < files.length; i++) {
       if (!S.fileMap.has(files[i].path)) { skipped++; continue; }
       zip.add(files[i].path, await storage.readPdf(files[i].path));
-      prog.value = i + 1; msg.textContent = `${i + 1}/${files.length}`;
+      if (prog) prog.value = i + 1;
+      report(`${i + 1}/${files.length}`);
     }
-    download(zip.blob(), `partEB-library-${stamp}.zip`);
-    msg.textContent = `Terminé : ${files.length - skipped} PDF` + (skipped ? `, ${skipped} manquant(s) ignoré(s)` : '');
+    download(zip.blob(), songId ? `partEB-${M.slug(songId, 'song')}-${stamp}.zip` : `partEB-library-${stamp}.zip`);
+    report(`Terminé : ${files.length - skipped} PDF` + (skipped ? `, ${skipped} manquant(s) ignoré(s)` : ''));
   } catch (e) { toast('Échec de l’export : ' + e.message, 8000); }
   finally { S.busy = false; }
 }
@@ -987,6 +997,7 @@ document.addEventListener('click', async e => {
     }
     case 'zip': return exportZip(false);
     case 'manifest-only': return exportZip(true);
+    case 'zip-song': return exportZip(false, S.songId);
   }
   render();
 });
