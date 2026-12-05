@@ -65,7 +65,22 @@ export class PhpStorage {
 
   pdfUrl(path) { return this.base + '?' + new URLSearchParams({ a: 'pdf', p: path }); }
 
-  async readPdf(path) { return new Uint8Array(await (await fetch(this.pdfUrl(path))).arrayBuffer()); }
+  async readPdf(path, opts = {}) {
+    const res = await fetch(this.pdfUrl(path), opts);
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} : ${path}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Replace a library PDF by `bytes`; `file` is its {size, mtime} as listed, refused if it changed since.
+   *  Returns {size, mtime, sha256, original} (original: where the old file was kept). */
+  async putPdf(path, bytes, file) {
+    const res = await this._fetch({ a: 'putpdf', p: path }, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf', 'X-If-Match': `${file.size}:${file.mtime}` },
+      body: bytes,
+    });
+    return res.json();
+  }
 
   /** sha256 of library files, in batches so a progress callback can run. */
   async hashes(paths, onProgress) {

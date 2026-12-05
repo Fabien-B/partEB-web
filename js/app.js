@@ -2,6 +2,7 @@
 import { PhpStorage } from './storage.js';
 import { ZipWriter } from './zip.js';
 import * as M from './model.js';
+import { bakeAnnotations } from './bake.js';
 
 const storage = new PhpStorage();
 const REVIEW_FILE = '.authoring/review.json';
@@ -325,15 +326,18 @@ $('#preview-cmp').onclick = () => {
 };
 $('#cmp-clear').onclick = () => { S.compare = []; updateCompare(); };
 
+/** PDF address that changes with the file, so the browser cache never shows an older version (e.g. before baking). */
+const pdfLink = path => storage.pdfUrl(path) + '&v=' + (S.fileMap.get(path)?.mtime ?? '');
+
 function preview(path) {
   S.previewPath = path;
   const exists = S.fileMap.has(path);
   $('#preview-name').textContent = path + (exists ? '' : ' (fichier introuvable)');
   $('#preview-name').title = path;
   const a = $('#preview-open');
-  a.hidden = !exists; a.href = storage.pdfUrl(path);
+  a.hidden = !exists; a.href = pdfLink(path);
   updateCompare();
-  $('#preview-frame').src = exists ? storage.pdfUrl(path) + '#view=FitH' : 'about:blank';
+  $('#preview-frame').src = exists ? pdfLink(path) + '#view=FitH' : 'about:blank';
   document.body.classList.add('has-preview');   // small screens: shows the preview as a bottom sheet
   document.querySelectorAll('[data-preview]').forEach(el => el.classList.toggle('sel', el.dataset.preview === path));
 }
@@ -528,12 +532,16 @@ function browserList(unassigned, songDir) {
       <td style="width:1%"><button data-act="add-file" data-path="${esc(f.path)}">Ajouter</button></td></tr>`).join('')}</table></details>`).join('');
 }
 
-function addFileToSong(s, path) {
+async function addFileToSong(s, path) {
   if (!S.fileMap.has(path)) return toast('Ce PDF n’existe pas dans le dossier de la bibliothèque');
   if (S.m.songs.some(x => x.parts.some(p => p.path === path))) return toast('Ce PDF est déjà utilisé par une partie');
+  if (S.busy) return;
+  S.busy = true;
+  let baked;
+  try { baked = (await bakeFiles([path])).get(path); } finally { S.busy = false; }
   const g = M.guessPart(path, S.m);
   const f = S.fileMap.get(path);
-  s.parts.push({ instrument: g.instrument, voice: g.voice, version: g.version, path, size: f.size, mtime: f.mtime });
+  s.parts.push({ instrument: g.instrument, voice: g.voice, version: g.version, path, size: f.size, mtime: f.mtime, ...(baked && { sha256: baked.sha256 }) });
   if (g.instrument && !S.m.instruments.includes(g.instrument)) S.m.instruments.push(g.instrument);
   S.review.items = S.review.items.map(it => it.parts ? { ...it, parts: it.parts.filter(p => p.path !== path) } : it).filter(it => !it.parts || it.parts.length);
   touch(); preview(path); render();
@@ -664,7 +672,52 @@ function reviewCard(it) {
 }
 
 function partFromProposal(p) {
-  return { instrument: p.instrument.trim(), voice: String(p.voice).trim(), version: p.version, path: p.path, size: p.size, mtime: p.mtime };
+  return { instrument: p.instrument.trim(), voice: String(p.voice).trim(), version: p.version, path: p.path, size: p.size, mtime: p.mtime, ...(p.sha256 && { sha256: p.sha256 }) };
+}
+
+// ----- Baking annotations at import
+// Android's PDF renderer does not draw annotations (notes, drawings added in a PDF editor), so every PDF
+// that enters the library has them drawn into its pages first (js/bake.js). The file is rewritten in the
+// library folder; the original is kept under .authoring/originals/. A PDF without annotations is not touched.
+
+/** Bake these library PDFs. Returns Map path -> {size, mtime, sha256} of the files rewritten, and in its
+ *  `note` what to tell the user (shown unless quiet). A file that cannot be baked is left as it is: it still
+ *  enters the library. */
+async function bakeFiles(paths, quiet = false) {
+  const done = new Map(), errors = [];
+  paths = [...new Set(paths)].filter(p => S.fileMap.has(p));
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i], f = S.fileMap.get(path);
+    status(`Recherche d’annotations ${i + 1}/${paths.length}…`);
+    try {
+      const r = await bakeAnnotations(await storage.readPdf(path, { cache: 'no-store' }));
+      if (!r) continue;
+      const w = await storage.putPdf(path, r.bytes, f);
+      Object.assign(f, { size: w.size, mtime: w.mtime });
+      done.set(path, { size: w.size, mtime: w.mtime, sha256: w.sha256 });
+    } catch (e) { errors.push(`${M.basename(path)} : ${e.message}`); }
+  }
+  status('');
+  done.note = [
+    done.size ? `annotations intégrées dans ${done.size} PDF (originaux gardés dans .authoring/originals/)` : '',
+    errors.length ? `annotations non intégrées, PDF gardé tel quel — ${errors.join(' · ')}` : '',
+  ].filter(Boolean).join(' · ');
+  if (done.note && !quiet) toast(done.note[0].toUpperCase() + done.note.slice(1), errors.length ? 10000 : 6000);
+  return done;
+}
+
+/** Bake the PDFs that accepting these review items brings into the library (new or changed files).
+ *  Returns what to tell the user, or ''. */
+async function bakeItems(items, quiet = false) {
+  const paths = items.flatMap(it => it.type === 'changed' ? [it.path]
+    : it.type === 'new_song' || it.type === 'add_parts' ? it.parts.filter(p => p.include).map(p => p.path) : []);
+  if (!paths.length) return '';
+  const done = await bakeFiles(paths, quiet);
+  for (const it of items) {
+    if (it.type === 'changed' && done.has(it.path)) Object.assign(it, done.get(it.path));
+    for (const p of it.parts || []) if (done.has(p.path)) Object.assign(p, done.get(p.path));
+  }
+  return done.note;
 }
 
 function ensureInstruments(parts) {
@@ -940,16 +993,24 @@ document.addEventListener('click', async e => {
     case 'goto-song': S.songId = t.dataset.id; S.tab = 'songs'; break;
     case 'bi-carnet': S.byInstr.carnet = t.dataset.c; break;
     case 'accept': {
+      if (S.busy) return;
+      S.busy = true;
+      try { await bakeItems([item]); } finally { S.busy = false; }
       const err = acceptItem(item);
       if (err) return toast(err);
       dropItem(item); touch(); break;
     }
     case 'accept-type': {
+      if (S.busy) return;
+      const items = S.review.items.filter(x => x.type === t.dataset.type);
+      S.busy = true;
+      let note;
+      try { note = await bakeItems(items, true); } finally { S.busy = false; }
       let ok = 0, ko = 0;
-      for (const it of S.review.items.filter(x => x.type === t.dataset.type)) {
+      for (const it of items) {
         if (acceptItem(it)) ko++; else { dropItem(it); ok++; }
       }
-      toast(`${ok} accepté(s)` + (ko ? `, ${ko} à corriger (instrument ou numéro)` : ''));
+      toast(`${ok} accepté(s)` + (ko ? `, ${ko} à corriger (instrument ou numéro)` : '') + (note ? ` · ${note}` : ''), note ? 10000 : 3500);
       touch(); break;
     }
     case 'dismiss': dropItem(item); touch(); break;

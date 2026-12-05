@@ -14,7 +14,7 @@ if (str_starts_with($path, '/library.php/')) {
 }
 
 if ($path === '/' || $path === '/index.html' || $path === '/style.css' || $path === '/api.php'
-    || preg_match('#^/js/[a-z0-9_-]+\.js$#', $path)) {
+    || preg_match('#^/js/([a-z0-9_-]+|vendor/pdf-lib\.esm\.min)\.js$#', $path)) {
     return false;   // let the built-in server handle it
 }
 

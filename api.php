@@ -9,6 +9,8 @@
 //   GET  api.php?a=stamp                     -> {file: ETag} of the JSON files, to notice someone else's save
 //   GET  api.php?a=pdf&p=Jaune/x.pdf         -> the PDF, inline
 //   POST api.php?a=hash                      -> body {"paths": [...]} -> {"hashes": {path: sha256}}
+//   POST api.php?a=putpdf&p=Jaune/x.pdf      -> body = new PDF (annotations baked); header X-If-Match = "size:mtime"
+//                                               of the file it replaces. The original goes to .authoring/originals/.
 //   POST api.php?a=login                     -> body {"password": "..."} -> {"role": "read"|"edit"}
 //   POST api.php?a=logout
 //
@@ -146,7 +148,7 @@ if ($a === 'logout') {
 
 $ROLE = current_role();
 if ($ROLE === null) fail(401, 'Connexion requise');
-if ($ROLE !== 'edit' && in_array($a, ['write', 'hash'], true)) fail(403, 'Accès en lecture seule');
+if ($ROLE !== 'edit' && in_array($a, ['write', 'hash', 'putpdf'], true)) fail(403, 'Accès en lecture seule');
 
 switch ($a) {
     case 'info':
@@ -215,6 +217,37 @@ switch ($a) {
         header('Cache-Control: private, max-age=60');
         readfile($full);
         exit;
+
+    case 'putpdf':
+        // Replace a library PDF by a new version of it (made in the browser: annotations baked into the
+        // page). Refused if the file changed since the browser read it (a sync, another edit).
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail(405, 'POST uniquement');
+        $full = lib_path($root, $_GET['p'] ?? '');
+        if (strtolower(pathinfo($full, PATHINFO_EXTENSION)) !== 'pdf') fail(400, 'Ce n’est pas un PDF');
+        $rel = substr(realpath($full), strlen($root) + 1);
+        if (str_starts_with($rel, '.')) fail(403, 'Fichier interne');
+        clearstatcache();
+        if (trim($_SERVER['HTTP_X_IF_MATCH'] ?? '', '"') !== filesize($full) . ':' . filemtime($full)) {
+            fail(409, 'Le PDF a changé sur le disque depuis son analyse (synchronisation ?). Relancer l’analyse.');
+        }
+        $body = file_get_contents('php://input');
+        if (!str_starts_with($body, '%PDF-')) fail(400, 'Le contenu reçu n’est pas un PDF (fichier trop gros pour le serveur ?)');
+        // Keep the original, at the same path under .authoring/originals/ (dated if one is already there).
+        $orig = "$root/" . TOOL_DIR . "/originals/$rel";
+        if (file_exists($orig)) $orig = substr($orig, 0, -4) . '.' . date('Ymd-His') . '.pdf';
+        if (!is_dir(dirname($orig)) && !mkdir(dirname($orig), 0775, true) || !copy($full, $orig)) {
+            fail(500, 'Impossible de garder une copie de l’original');
+        }
+        $mode = fileperms($full) & 0777;
+        atomic_write($full, $body);
+        @chmod($full, $mode);
+        clearstatcache();
+        send_json([
+            'size' => filesize($full),
+            'mtime' => filemtime($full),
+            'sha256' => hash('sha256', $body),
+            'original' => substr($orig, strlen($root) + 1),
+        ]);
 
     case 'hash':
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail(405, 'POST uniquement');
