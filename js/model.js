@@ -442,3 +442,116 @@ export function buildExport(m, opts) {
   };
   return { manifest, files };
 }
+
+// ---------- history ----------
+
+/**
+ * What changed from manifest a to manifest b, in words, for the History tab.
+ * Returns [{label, lines: [string], lib?: true}]: one group per song changed, then one (lib) for the rest.
+ * opts.baked: Set of PDF paths whose annotations were baked in at import (mentioned on the part).
+ */
+export function manifestChanges(a, b, opts = {}) {
+  a = normalizeManifest(structuredClone(a));
+  b = normalizeManifest(structuredClone(b));
+  const baked = opts.baked || new Set();
+  const groups = [];
+  const group = (label, lines, lib = false) => { if (lines.length) groups.push({ label, lines, ...(lib && { lib }) }); };
+  const q = s => `« ${s} »`;
+  const carnetName = (m, id) => m.carnets.find(c => c.id === id)?.name || id;
+  const place = (m, s) => (s.carnet ? carnetName(m, s.carnet) + (s.no != null ? ' ' + s.no : '') : 'hors carnet');
+  const songLabel = (m, s) => (s.carnet ? place(m, s) + ' · ' : '') + s.title;
+  const verName = (m, id) => m.versions.find(v => v.id === id)?.name || id;
+  const partLabel = (m, p) => `${p.instrument || '(sans instrument)'}${p.voice ? ' ' + p.voice : ''} (${verName(m, p.version)})`;
+  const bakedNote = p => (baked.has(p.path) ? ', annotations intégrées' : '');
+
+  // Songs: same id, else (id changed) same title.
+  const pairs = [];
+  const left = new Map(a.songs.map(s => [s.id, s]));
+  const added = [];
+  for (const s of b.songs) {
+    if (left.has(s.id)) { pairs.push([left.get(s.id), s]); left.delete(s.id); } else added.push(s);
+  }
+  for (const s of [...added]) {
+    const old = [...left.values()].find(o => norm(o.title) === norm(s.title));
+    if (old) { pairs.push([old, s]); left.delete(old.id); added.splice(added.indexOf(s), 1); }
+  }
+
+  for (const [x, y] of pairs) {
+    const lines = [];
+    if (x.title !== y.title) lines.push(`titre : ${q(x.title)} → ${q(y.title)}`);
+    if (x.id !== y.id) lines.push(`identifiant : ${x.id} → ${y.id}`);
+    if (x.carnet !== y.carnet || x.no !== y.no) lines.push(`place : ${place(a, x)} → ${place(b, y)}`);
+    if (x.in_carnets !== y.in_carnets) lines.push(y.in_carnets ? 'remis dans les carnets' : 'retiré des carnets (garde son numéro)');
+    // Parts: same PDF path, else same instrument, voice and version (the PDF was moved or replaced).
+    const oldParts = [...x.parts];
+    const take = pred => { const i = oldParts.findIndex(pred); return i < 0 ? null : oldParts.splice(i, 1)[0]; };
+    const newParts = [];
+    const matched = [];
+    for (const p of y.parts) { const o = take(o => o.path === p.path); o ? matched.push([o, p]) : newParts.push(p); }
+    for (const p of [...newParts]) {
+      const o = take(o => o.instrument === p.instrument && (o.voice || '') === (p.voice || '') && o.version === p.version);
+      if (o) { matched.push([o, p]); newParts.splice(newParts.indexOf(p), 1); }
+    }
+    for (const [o, p] of matched) {
+      if (partLabel(a, o) !== partLabel(b, p)) lines.push(`partie ${partLabel(a, o)} → ${partLabel(b, p)}`);
+      if (o.path !== p.path) lines.push(`${partLabel(b, p)} : autre PDF, ${basename(o.path)} → ${basename(p.path)}${bakedNote(p)}`);
+      else if (o.sha256 && p.sha256 && o.sha256 !== p.sha256) lines.push(`${partLabel(b, p)} : nouveau contenu du PDF${bakedNote(p)}`);
+    }
+    for (const p of newParts) lines.push(`partie ajoutée : ${partLabel(b, p)}${bakedNote(p)}`);
+    for (const o of oldParts) lines.push(`partie retirée : ${partLabel(a, o)}`);
+    group(songLabel(b, y), lines);
+  }
+  for (const s of added) {
+    const n = s.parts.length, nb = s.parts.filter(p => baked.has(p.path)).length;
+    group(songLabel(b, s), [`nouveau morceau, ${n} partie${n > 1 ? 's' : ''}` + (n ? ' : ' + s.parts.map(p => partLabel(b, p)).join(', ') : '')
+      + (nb ? ` (annotations intégrées dans ${nb} PDF)` : '')]);
+  }
+  for (const s of left.values()) group(songLabel(a, s), [`morceau supprimé (${s.parts.length} partie${s.parts.length > 1 ? 's' : ''})`]);
+
+  // The rest of the library.
+  const lines = [];
+  const byId = list => new Map(list.map(x => [x.id, x]));
+  const order = (xs, ys, key) => { const common = new Set(xs.map(key).filter(k => ys.some(y => key(y) === k))); return xs.map(key).filter(k => common.has(k)).join('|') !== ys.map(key).filter(k => common.has(k)).join('|'); };
+  const ca = byId(a.carnets), cb = byId(b.carnets);
+  for (const c of b.carnets) {
+    const o = ca.get(c.id);
+    if (!o) { lines.push(`carnet ajouté : ${c.name}`); continue; }
+    if (o.name !== c.name) lines.push(`carnet ${q(o.name)} renommé ${q(c.name)}`);
+    if (o.folder !== c.folder) lines.push(`carnet ${c.name} : dossier ${q(o.folder)} → ${q(c.folder)}`);
+    const plus = c.retired.filter(n => !o.retired.includes(n)), minus = o.retired.filter(n => !c.retired.includes(n));
+    if (plus.length) lines.push(`carnet ${c.name} : numéro${plus.length > 1 ? 's' : ''} ${plus.join(', ')} retiré${plus.length > 1 ? 's' : ''}`);
+    if (minus.length) lines.push(`carnet ${c.name} : numéro${minus.length > 1 ? 's' : ''} ${minus.join(', ')} de nouveau disponible${minus.length > 1 ? 's' : ''}`);
+  }
+  for (const c of a.carnets) if (!cb.has(c.id)) lines.push(`carnet supprimé : ${c.name}`);
+  if (order(a.carnets, b.carnets, c => c.id)) lines.push('ordre des carnets modifié');
+  const ia = new Set(a.instruments), ib = new Set(b.instruments);
+  const iPlus = b.instruments.filter(i => !ia.has(i)), iMinus = a.instruments.filter(i => !ib.has(i));
+  if (iPlus.length === 1 && iMinus.length === 1) lines.push(`instrument ${q(iMinus[0])} renommé ${q(iPlus[0])}`);
+  else {
+    if (iPlus.length) lines.push(`instrument${iPlus.length > 1 ? 's' : ''} ajouté${iPlus.length > 1 ? 's' : ''} : ${iPlus.join(', ')}`);
+    if (iMinus.length) lines.push(`instrument${iMinus.length > 1 ? 's' : ''} supprimé${iMinus.length > 1 ? 's' : ''} : ${iMinus.join(', ')}`);
+  }
+  if (order(a.instruments, b.instruments, i => i)) lines.push('ordre des instruments modifié');
+  const va = byId(a.versions), vb = byId(b.versions);
+  for (const v of b.versions) {
+    const o = va.get(v.id);
+    if (!o) lines.push(`version ajoutée : ${v.name}`);
+    else if (o.name !== v.name) lines.push(`version ${q(o.name)} renommée ${q(v.name)}`);
+  }
+  for (const v of a.versions) if (!vb.has(v.id)) lines.push(`version supprimée : ${v.name}`);
+  if (order(a.versions, b.versions, v => v.id)) lines.push('ordre des versions modifié');
+  const la = byId(a.setlists);
+  const title = id => b.songs.find(s => s.id === id)?.title || a.songs.find(s => s.id === id)?.title || id;
+  for (const l of b.setlists) {
+    const o = la.get(l.id);
+    if (!o) { lines.push(`programme ajouté : ${l.name} (${l.songs.length} morceaux)`); continue; }
+    if (o.name !== l.name) lines.push(`programme ${q(o.name)} renommé ${q(l.name)}`);
+    const plus = l.songs.filter(id => !o.songs.includes(id)), minus = o.songs.filter(id => !l.songs.includes(id));
+    if (plus.length) lines.push(`programme ${l.name} : ajouté ${plus.map(title).join(', ')}`);
+    if (minus.length) lines.push(`programme ${l.name} : retiré ${minus.map(title).join(', ')}`);
+    if (!plus.length && !minus.length && o.songs.join('|') !== l.songs.join('|')) lines.push(`programme ${l.name} : ordre modifié`);
+  }
+  for (const l of a.setlists) if (!b.setlists.some(x => x.id === l.id)) lines.push(`programme supprimé : ${l.name}`);
+  group('Carnets, instruments, versions et programmes', lines, true);
+  return groups;
+}

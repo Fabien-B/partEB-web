@@ -9,6 +9,10 @@
 //   GET  api.php?a=stamp                     -> {file: ETag} of the JSON files, to notice someone else's save
 //   GET  api.php?a=pdf&p=Jaune/x.pdf         -> the PDF, inline
 //   POST api.php?a=hash                      -> body {"paths": [...]} -> {"hashes": {path: sha256}}
+//   GET  api.php?a=backups                   -> {"backups": [name, ...]} saved copies of manifest.json, oldest first
+//   GET  api.php?a=read&f=.authoring/backups/manifest-20261201-230848.json   -> one of them
+//   GET  api.php?a=originals                 -> {"files": [{path, size, mtime}]} PDFs kept under .authoring/originals/
+//   POST api.php?a=delorig                   -> body {"paths": [...]} (paths as listed) -> deletes those originals
 //   POST api.php?a=putpdf&p=Jaune/x.pdf      -> body = new PDF (annotations baked); header X-If-Match = "size:mtime"
 //                                               of the file it replaces. The original goes to .authoring/originals/.
 //   POST api.php?a=login                     -> body {"password": "..."} -> {"role": "read"|"edit"}
@@ -32,6 +36,8 @@ if (getenv('PARTEB_EDIT_PASSWORD') !== false) $EDIT_PASSWORD = getenv('PARTEB_ED
 
 const TOOL_DIR = '.authoring';                  // review list, hash cache, backups live here
 const WRITABLE = '#^(manifest\.json|\.authoring/[a-z0-9_-]+\.json)$#';
+const BACKUP = '#^\.authoring/backups/manifest-\d{8}-\d{6}\.json$#';   // readable, never written through the API
+const ORIGINALS = TOOL_DIR . '/originals';
 const MAX_BACKUPS = 30;
 
 function fail(int $code, string $msg): never {
@@ -148,7 +154,7 @@ if ($a === 'logout') {
 
 $ROLE = current_role();
 if ($ROLE === null) fail(401, 'Connexion requise');
-if ($ROLE !== 'edit' && in_array($a, ['write', 'hash', 'putpdf'], true)) fail(403, 'Accès en lecture seule');
+if ($ROLE !== 'edit' && in_array($a, ['write', 'hash', 'putpdf', 'backups', 'originals', 'delorig'], true)) fail(403, 'Accès en lecture seule');
 
 switch ($a) {
     case 'info':
@@ -172,7 +178,7 @@ switch ($a) {
 
     case 'read':
         $f = $_GET['f'] ?? '';
-        if (!preg_match(WRITABLE, $f)) fail(400, 'Lecture non autorisée');
+        if (!preg_match(WRITABLE, $f) && !preg_match(BACKUP, $f)) fail(400, 'Lecture non autorisée');
         if ($ROLE !== 'edit' && $f !== 'manifest.json') fail(403, 'Accès en lecture seule');
         $full = "$root/$f";
         if (!is_file($full)) fail(404, 'Introuvable');
@@ -233,7 +239,7 @@ switch ($a) {
         $body = file_get_contents('php://input');
         if (!str_starts_with($body, '%PDF-')) fail(400, 'Le contenu reçu n’est pas un PDF (fichier trop gros pour le serveur ?)');
         // Keep the original, at the same path under .authoring/originals/ (dated if one is already there).
-        $orig = "$root/" . TOOL_DIR . "/originals/$rel";
+        $orig = "$root/" . ORIGINALS . "/$rel";
         if (file_exists($orig)) $orig = substr($orig, 0, -4) . '.' . date('Ymd-His') . '.pdf';
         if (!is_dir(dirname($orig)) && !mkdir(dirname($orig), 0775, true) || !copy($full, $orig)) {
             fail(500, 'Impossible de garder une copie de l’original');
@@ -248,6 +254,42 @@ switch ($a) {
             'sha256' => hash('sha256', $body),
             'original' => substr($orig, strlen($root) + 1),
         ]);
+
+    case 'backups':
+        $names = array_map('basename', glob("$root/" . TOOL_DIR . '/backups/manifest-*.json') ?: []);
+        sort($names);
+        send_json(['backups' => array_values(array_filter($names, fn($n) => preg_match(BACKUP, TOOL_DIR . "/backups/$n")))]);
+
+    case 'originals':
+        $dir = "$root/" . ORIGINALS;
+        $out = [];
+        if (is_dir($dir)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) {
+                if (!$f->isFile()) continue;
+                $out[] = ['path' => substr($f->getPathname(), strlen($dir) + 1), 'size' => $f->getSize(), 'mtime' => $f->getMTime()];
+            }
+        }
+        usort($out, fn($a, $b) => $b['mtime'] <=> $a['mtime'] ?: strnatcasecmp($a['path'], $b['path']));
+        send_json(['files' => $out]);
+
+    case 'delorig':
+        // Delete kept originals (paths relative to .authoring/originals/), then the folders left empty.
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail(405, 'POST uniquement');
+        $paths = json_decode(file_get_contents('php://input'), true)['paths'] ?? null;
+        if (!is_array($paths)) fail(400, 'Chemins manquants');
+        $base = realpath("$root/" . ORIGINALS);
+        if ($base === false) fail(404, 'Aucun original gardé');
+        $n = 0;
+        foreach ($paths as $p) {
+            $real = realpath(lib_path($root, ORIGINALS . '/' . (string)$p));
+            if (!str_starts_with($real, $base . '/') || !is_file($real)) fail(400, 'Pas un original gardé : ' . $p);
+            if (!unlink($real)) fail(500, 'Suppression impossible : ' . $p);
+            $n++;
+            for ($d = dirname($real); $d !== $base && str_starts_with($d, $base . '/'); $d = dirname($d)) {
+                if (!@rmdir($d)) break;   // stops at the first folder that is not empty
+            }
+        }
+        send_json(['deleted' => $n]);
 
     case 'hash':
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail(405, 'POST uniquement');

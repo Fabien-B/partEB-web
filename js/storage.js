@@ -82,6 +82,25 @@ export class PhpStorage {
     return res.json();
   }
 
+  /** Parsed JSON without remembering its ETag (backups, or the manifest as on disk now): never used to save. */
+  async peekJson(file) {
+    try { return await (await this._fetch({ a: 'read', f: file })).json(); }
+    catch (e) { if (e.status === 404) return null; throw e; }
+  }
+
+  /** Names of the saved copies of manifest.json in .authoring/backups/, oldest first. */
+  async backups() { return (await (await this._fetch({ a: 'backups' })).json()).backups; }
+
+  /** PDFs kept under .authoring/originals/ before their annotations were baked: [{path, size, mtime}], newest first. */
+  async originals() { return (await (await this._fetch({ a: 'originals' })).json()).files; }
+
+  async deleteOriginals(paths) {
+    const res = await this._fetch({ a: 'delorig' }, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths }),
+    });
+    return (await res.json()).deleted;
+  }
+
   /** sha256 of library files, in batches so a progress callback can run. */
   async hashes(paths, onProgress) {
     const out = {};

@@ -6,6 +6,8 @@ import { bakeAnnotations } from './bake.js';
 
 const storage = new PhpStorage();
 const REVIEW_FILE = '.authoring/review.json';
+const HISTORY_FILE = '.authoring/history.json';
+const ORIGINALS_DIR = '.authoring/originals/';
 
 const S = {
   m: M.emptyManifest(),          // manifest (the database)
@@ -27,6 +29,8 @@ const S = {
   origin: new WeakMap(),         // current song/part object -> its copy in S.base
   browse: { open: false, q: '', dirs: new Set() },
   compare: [],                   // PDFs picked for a "which version?" page (app/compare.html), labelled A, B…
+  baked: new Set(),              // PDFs whose annotations were baked since the last save (noted in the history)
+  history: { entries: null, originals: null, sel: new Set(), loading: false, error: '', rebuilt: false },
 };
 
 const $ = sel => document.querySelector(sel);
@@ -208,14 +212,18 @@ async function save() {
   try {
     await fillHashes();
     if (contentKey(S.m) !== S.snapshot) { S.m.version = (S.m.version || 0) + 1; S.m.date = M.today(); }
+    const changes = M.manifestChanges(S.base || M.emptyManifest(), S.m, { baked: S.baked });
     await storage.writeJson('manifest.json', S.m);
     await storage.writeJson(REVIEW_FILE, S.review);
+    let histErr = '';
+    try { await recordHistory(changes); } catch (e) { histErr = e.message; }
+    S.baked.clear();
     S.snapshot = contentKey(S.m);
     takeBaseline();
     S.dirty = false;
     const errs = M.validate(S.m);
     status(`Enregistré · version ${S.m.version}` + (errs.length ? ` · ${errs.length} problème(s) à corriger avant l’export` : ''));
-    toast('Enregistré');
+    toast(histErr ? `Enregistré, mais l’historique n’a pas pu être mis à jour : ${histErr}` : 'Enregistré', histErr ? 8000 : 3500);
   } catch (e) {
     if (e.status === 409) { S.conflict = true; showConflict(); }   // saved by someone else in the last seconds
     toast('Échec de l’enregistrement : ' + e.message, 8000);
@@ -277,7 +285,7 @@ function render() {
   const v = $('#view');
   const scroll = v.querySelector('.editor')?.scrollTop;
   const listScroll = v.querySelector('.songlist ul')?.scrollTop;
-  keepFocus(() => ({ songs: renderSongs, instr: renderByInstrument, review: renderReview, library: renderLibrary, export: renderExport })[S.tab](v));
+  keepFocus(() => ({ songs: renderSongs, instr: renderByInstrument, review: renderReview, library: renderLibrary, export: renderExport, history: renderHistory })[S.tab](v));
   if (scroll && v.querySelector('.editor')) v.querySelector('.editor').scrollTop = scroll;
   if (listScroll && v.querySelector('.songlist ul')) v.querySelector('.songlist ul').scrollTop = listScroll;
 }
@@ -312,7 +320,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 function updateCompare() {
   const i = S.compare.indexOf(S.previewPath);
   const b = $('#preview-cmp');
-  b.hidden = !S.fileMap.has(S.previewPath) || (i < 0 && S.compare.length >= LETTERS.length);
+  b.hidden = !previewable(S.previewPath) || (i < 0 && S.compare.length >= LETTERS.length);
   b.textContent = i < 0 ? '＋ comparer' : `✓ ${LETTERS[i]} (retirer)`;
   const a = $('#cmp-link');
   a.hidden = $('#cmp-clear').hidden = !S.compare.length;
@@ -329,9 +337,12 @@ $('#cmp-clear').onclick = () => { S.compare = []; updateCompare(); };
 /** PDF address that changes with the file, so the browser cache never shows an older version (e.g. before baking). */
 const pdfLink = path => storage.pdfUrl(path) + '&v=' + (S.fileMap.get(path)?.mtime ?? '');
 
+/** A PDF the preview can show: one in the library, or a kept original (History tab). */
+const previewable = path => S.fileMap.has(path) || String(path).startsWith(ORIGINALS_DIR);
+
 function preview(path) {
   S.previewPath = path;
-  const exists = S.fileMap.has(path);
+  const exists = previewable(path);
   $('#preview-name').textContent = path + (exists ? '' : ' (fichier introuvable)');
   $('#preview-name').title = path;
   const a = $('#preview-open');
@@ -694,6 +705,8 @@ async function bakeFiles(paths, quiet = false) {
       if (!r) continue;
       const w = await storage.putPdf(path, r.bytes, f);
       Object.assign(f, { size: w.size, mtime: w.mtime });
+      S.baked.add(path);
+      S.history.originals = null;   // the History tab reloads its list
       done.set(path, { size: w.size, mtime: w.mtime, sha256: w.sha256 });
     } catch (e) { errors.push(`${M.basename(path)} : ${e.message}`); }
   }
@@ -831,6 +844,127 @@ function renderLibrary(v) {
   </div>`;
 }
 
+// ----- History tab
+// Every save adds to .authoring/history.json what it changed, in words (M.manifestChanges). The first time,
+// the history is rebuilt from the backups of manifest.json (.authoring/backups/, the last 30 saves).
+// The tab also lists the PDFs kept in .authoring/originals/ when their annotations were baked, to clean them up.
+
+const stampNow = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+// manifest-20261201-230848.json: the copy made when the save of 2026-12-01 23:08 replaced it.
+const backupStamp = n => n.replace(/^manifest-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d\.json$/, '$1-$2-$3 $4:$5');
+
+/** History entries from the backups: each backup to the next one, the last one to manifest.json on disk. */
+async function rebuildHistory() {
+  const names = await storage.backups();
+  const states = [];
+  for (const n of names) {
+    status(`Reconstitution de l’historique ${states.length + 1}/${names.length}…`);
+    const m = await storage.peekJson(`.authoring/backups/${n}`);
+    if (m) states.push({ n, m });
+  }
+  status('');
+  const disk = await storage.peekJson('manifest.json');
+  if (disk) states.push({ n: null, m: disk });
+  const entries = [];
+  for (let i = 0; i + 1 < states.length; i++) {
+    const groups = M.manifestChanges(states[i].m, states[i + 1].m);
+    if (groups.length) entries.push({ date: backupStamp(states[i].n), version: states[i + 1].m.version, groups, rebuilt: true });
+  }
+  return entries;
+}
+
+/** After a save: add what it changed to the history file (created from the backups the first time). */
+async function recordHistory(groups) {
+  let h = await storage.readJson(HISTORY_FILE);
+  const entry = { date: stampNow(), version: S.m.version, groups };
+  if (!h) {
+    // First time: rebuilt from the backups, which already include this save; its entry is replaced by the
+    // one made here (local time, and which PDFs were baked).
+    h = { format: 1, entries: await rebuildHistory() };
+    const last = h.entries[h.entries.length - 1];
+    if (groups.length && last?.version === S.m.version) h.entries[h.entries.length - 1] = entry;
+  } else if (groups.length) h.entries.push(entry);
+  else return;
+  await storage.writeJson(HISTORY_FILE, h);
+  Object.assign(S.history, { entries: h.entries, rebuilt: false });
+}
+
+async function loadHistory() {
+  const H = S.history;
+  H.loading = true;
+  try {
+    if (H.entries == null) {
+      const h = await storage.peekJson(HISTORY_FILE);
+      H.rebuilt = !h;
+      H.entries = h ? h.entries : await rebuildHistory();
+    }
+    if (H.originals == null) {
+      H.originals = await storage.originals();
+      const have = new Set(H.originals.map(f => f.path));
+      H.sel = new Set([...H.sel].filter(p => have.has(p)));
+    }
+  } catch (e) { H.error = e.message; }
+  finally { H.loading = false; if (S.tab === 'history') render(); }
+}
+
+const fmtDate = t => { const d = new Date(t * 1000), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+/** Library path of the PDF an original was kept for (a dated copy ends in .YYYYMMDD-HHMMSS.pdf). */
+const originalOf = p => p.replace(/\.\d{8}-\d{6}(\.pdf)$/i, '$1');
+
+function historyGroups(groups) {
+  return `<ul>${groups.map(g => `<li><strong>${esc(g.label)}</strong><ul>${g.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul></li>`).join('')}</ul>`;
+}
+
+function historySummary(groups) {
+  const songs = groups.filter(g => !g.lib).length, lib = groups.some(g => g.lib);
+  const first = groups[0];
+  const more = groups.reduce((n, g) => n + g.lines.length, 0) - 1;
+  return [songs ? `${songs} morceau${songs > 1 ? 'x' : ''}` : '', lib ? 'bibliothèque' : ''].filter(Boolean).join(' + ')
+    + ` · ${first.label} : ${first.lines[0]}` + (more > 0 ? ` (+${more})` : '');
+}
+
+function renderHistory(v) {
+  const H = S.history;
+  if ((H.entries == null || H.originals == null) && !H.loading && !H.error) loadHistory();
+  const pending = S.dirty && S.base ? M.manifestChanges(S.base, S.m, { baked: S.baked }) : [];
+  const entries = [...(H.entries || [])].reverse();
+  const files = H.originals || [];
+  const total = files.reduce((n, f) => n + f.size, 0);
+  const selSize = files.filter(f => H.sel.has(f.path)).reduce((n, f) => n + f.size, 0);
+  const oldest = entries.length ? entries[entries.length - 1].date : '';
+  v.innerHTML = `<div class="pad">
+  <h2>Historique</h2>
+  ${H.error ? `<div class="errors">Impossible de lire l’historique : ${esc(H.error)}</div>` : ''}
+  ${pending.length ? `<details class="card hist-entry" open><summary><strong>Non enregistré</strong> · ${esc(historySummary(pending))}</summary>${historyGroups(pending)}</details>` : ''}
+  <h3>Enregistrements</h3>
+  ${H.entries == null ? '<p class="muted">Chargement…</p>' : `
+  <p class="mini muted">${entries.length} enregistrement(s) qui ont modifié la bibliothèque${oldest ? `, depuis le ${esc(oldest)}` : ''}.
+    ${H.rebuilt ? 'Reconstitué à partir des sauvegardes du manifeste (les 30 derniers enregistrements au plus) ; il sera conservé à partir du prochain enregistrement.' : ''}
+    ${entries.some(e => e.rebuilt) ? 'Les heures des enregistrements reconstitués sont celles du serveur.' : ''}</p>
+  ${entries.map((e, i) => `<details class="card hist-entry" ${i === 0 ? 'open' : ''}><summary><strong>${esc(e.date)}</strong> · version ${esc(e.version)} · ${esc(historySummary(e.groups))}</summary>
+    ${historyGroups(e.groups)}</details>`).join('')}`}
+  <h3>PDF originaux mis de côté</h3>
+  <p class="mini muted">Quand un PDF importé contient des annotations, elles sont intégrées à ses pages et le fichier d’origine est gardé
+    dans <code>.authoring/originals/</code>. Le supprimer ne change pas le PDF de la bibliothèque.</p>
+  ${H.originals == null ? '<p class="muted">Chargement…</p>' : !files.length ? '<p class="muted">Aucun.</p>' : `
+  <div class="toolbar"><span>${files.length} fichier(s) · ${fmtSize(total)}</span>
+    <span class="mini">Sélectionner :</span>
+    <button class="link" data-act="orig-sel" data-days="180">plus de 6 mois</button>
+    <button class="link" data-act="orig-sel" data-days="30">plus d’un mois</button>
+    <button class="link" data-act="orig-sel" data-days="0">tous</button>
+    <button class="link" data-act="orig-sel" data-days="-1">aucun</button>
+    <button class="danger" data-act="orig-del" ${H.sel.size ? '' : 'disabled'}>Supprimer la sélection${H.sel.size ? ` (${H.sel.size} · ${fmtSize(selSize)})` : ''}</button></div>
+  <table><thead><tr><th></th><th>Original</th><th>PDF actuel</th><th>Mis de côté le</th><th>Taille</th></tr></thead><tbody>
+  ${files.map(f => {
+    const cur = originalOf(f.path), orig = ORIGINALS_DIR + f.path;
+    return `<tr class="${S.previewPath === orig ? 'sel' : ''}"><td style="width:1%"><input type="checkbox" data-orig="${esc(f.path)}" ${H.sel.has(f.path) ? 'checked' : ''}></td>
+      <td class="file"><button class="link" data-preview="${esc(orig)}" title="${esc(f.path)}">${esc(M.basename(f.path))}</button></td>
+      <td class="file">${S.fileMap.has(cur) ? `<button class="link" data-preview="${esc(cur)}" title="${esc(cur)}">${esc(M.dirname(cur))}</button>` : `<span class="muted">${esc(cur)} (n’existe plus)</span>`}</td>
+      <td>${fmtDate(f.mtime)}</td><td>${fmtSize(f.size)}</td></tr>`;
+  }).join('')}</tbody></table>`}
+  </div>`;
+}
+
 // ----- Export tab
 
 // Export selection: null = everything (also what is added later), else the list of ticked values.
@@ -945,7 +1079,10 @@ document.addEventListener('click', async e => {
     t.setAttribute('aria-expanded', String(open));
     return;
   }
-  if (t.dataset.tab) { S.tab = t.dataset.tab; render(); return; }
+  if (t.dataset.tab) {
+    if (t.dataset.tab === 'history') Object.assign(S.history, { entries: null, originals: null, error: '' });   // fresh each visit
+    S.tab = t.dataset.tab; render(); return;
+  }
   if (t.dataset.song && !t.dataset.act) { S.songId = t.dataset.song; render(); if (SMALL.matches) window.scrollTo(0, 0); return; }
   const act = t.dataset.act;
   if (!act) {           // preview row: ignore clicks on its inputs
@@ -1048,6 +1185,34 @@ document.addEventListener('click', async e => {
       const id = M.uniqueId(M.slug(name), new Set(S.m.setlists.map(x => x.id)));
       S.m.setlists.push({ id, name, songs: [] }); S.setlistId = id; touch(); break;
     }
+    case 'orig-sel': {
+      const days = Number(t.dataset.days), now = Date.now() / 1000;
+      S.history.sel = new Set(days < 0 ? [] : (S.history.originals || []).filter(f => now - f.mtime >= days * 86400).map(f => f.path));
+      if (days > 0 && !S.history.sel.size) toast('Aucun original aussi ancien');
+      return render();
+    }
+    case 'orig-del': {
+      const paths = [...S.history.sel];
+      if (!paths.length || S.busy) return;
+      if (!confirm(`Supprimer définitivement ${paths.length} PDF original(aux) ? Les PDF de la bibliothèque ne changent pas.`)) return;
+      S.busy = true;
+      try {
+        const n = await storage.deleteOriginals(paths);
+        toast(`${n} original(aux) supprimé(s)`);
+      } catch (e) { toast('Échec de la suppression : ' + e.message, 8000); }
+      finally { S.busy = false; }
+      Object.assign(S.history, { originals: null, sel: new Set() });
+      const gone = new Set(paths.map(p => ORIGINALS_DIR + p));
+      S.compare = S.compare.filter(p => !gone.has(p));
+      if (gone.has(S.previewPath)) {
+        S.previewPath = null;
+        $('#preview-frame').src = 'about:blank';
+        $('#preview-name').textContent = 'Original supprimé';
+        $('#preview-open').hidden = true;
+      }
+      updateCompare();
+      return render();
+    }
     case 'del-sl': S.m.setlists = S.m.setlists.filter(x => x.id !== S.setlistId); S.setlistId = null; touch(); break;
     case 'sl-add': S.m.setlists.find(x => x.id === S.setlistId).songs.push($('#sl-add').value); touch(); break;
     case 'sl-del': S.m.setlists.find(x => x.id === S.setlistId).songs.splice(Number(t.dataset.i), 1); touch(); break;
@@ -1064,6 +1229,11 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.dataset.orig != null) {
+    const sel = S.history.sel, p = e.target.dataset.orig;
+    e.target.checked ? sel.add(p) : sel.delete(p);
+    return render();
+  }
   const t = e.target;
   const d = t.dataset;
   if (t.id === 'bi-instr') { S.byInstr.instrument = t.value; return render(); }

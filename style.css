@@ -196,7 +196,13 @@ body.login header > :not(strong), body.login nav, body.login #preview, body.logi
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .login-box h2 { margin-bottom: 6px; }
 .login-box input { width: 100%; }
-body.readonly #btn-scan, body.readonly #btn-save, body.readonly nav [data-tab="review"], body.readonly nav [data-tab="library"],
+body.readonly #btn-scan, body.readonly #btn-save, body.readonly nav [data-tab="review"], body.readonly nav [data-tab="library"], body.readonly nav [data-tab="history"],
 body.readonly [data-act="new-song"], body.readonly .songlist .mark { display: none; }
 td.nowrap { white-space: nowrap; }
 .preview-head a, .preview-head button { white-space: nowrap; }
+
+/* History tab */
+.hist-entry { margin: 6px 0; }
+.hist-entry > summary { cursor: pointer; }
+.hist-entry ul { margin: 4px 0 4px 0; padding-left: 20px; }
+.hist-entry ul ul { margin: 2px 0 6px; }
